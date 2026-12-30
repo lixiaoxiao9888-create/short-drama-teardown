@@ -1,668 +1,559 @@
 # -*- coding: utf-8 -*-
 """
-export_html.py — 短剧扒剧本 · 深度还原 Skill V4.0.1 离线单页 HTML 文档 & CSV 导出器
-功能：
-  1. 读取结构化 JSON，一键生成【100% 离线可用、单文件零外部依赖】的单页连续滚动 HTML 剧本还原报告（无需分页切换，从上到下流畅阅读、打印或导出 PDF）。
-  2. 顶部自带悬浮目录锚点（点击平滑跳转各模块）、明暗主题切换、一键复制整集剧本、一键导出逐字稿/台词 CSV 表格。
-  3. 包含四大核心模块（同页顺序展开）：
-     - 一、《全集唯一出场人物视觉与称谓锁定表》
-     - 二、《深度还原剧本》（场次、△动作与神态调度、对白、OS/VO 清晰高亮，支持一键复制整集剧本）
-     - 三、《骨架分析卡》（结构公式、节拍表、钩子/OS爽点盘点、可迁移 vs 不可迁移）
-     - 四、《L1+L2 逐句 1:1 画面绑定逐字稿》
-  4. ★V4.0.1 新增：`--write-example` 直接吐出符合本脚本字段的示例 JSON（字段口径唯一权威 = references/data-schema.json）；
-     生成前先做字段体检，缺关键字段会明确报警而不是产出一份四块空白的报告；打印/PDF 强制浅色，不再黑底黑字。
-  5. JSON/data.json 字段定义见 references/data-schema.json（脚本内 selftest 的 demo 与之一致）。
+export_html.py — 短剧拉片 · 剧本还原与视频视觉蒸馏双轨版（正式版 V5.1.2 · 导演画册重构版）离线 HTML & CSV 导出器
+特性：
+  1. 全新导演画册级 UI（影院黑曜石暗色主题 + 画册宣纸浅色主题），4 枚顶部 KPI 概览卡 + 吸顶毛玻璃 5 频道分类导航：
+     - ✨ 全部总览（四大清晰色系分区）
+     - 🎨 视觉画风蒸馏（接触表 + 点击复制 Hex 色板 + 5维 DNA 卡 + 一键复用画风包）
+     - 👤 人物角色设计（主要角色双列精装设定卡 + 专属色条 + 一键复制角色定妆词 + 唯一人物锁定表）
+     - 🎬 分镜提示词（搜索/场次/景别筛选 + 单镜复制 + Seedance 15s/30s 段落打包 + CSV 导出）
+     - 📜 剧本与叙事骨架（完整标准影视剧本复制 / 纯正文复制 + 骨架分析卡 + 逐句绑定逐字稿）
+  2. 100% 离线单文件零外部依赖，兼容本地 file:// 双击打开的 Clipboard + execCommand 双通道复制。
 
 用法：
-  python export_html.py <teardown_data.json> [--out script_report.html] [--theme light|dark]
-  python export_html.py --write-example  [--out example_data.json]
+  python export_html.py <teardown_data.json> [--contact-sheet distill/contact_sheet.jpg] [--out teardown_v5.1.2.html]
   python export_html.py --selftest
 """
+import base64
 import html
 import io
 import json
 import os
 import sys
 
-# V4.0.1 补丁：utf-8-sig 读入，兼容 Windows 记事本 / PowerShell 写出的 UTF-8 BOM。
-# BOM 未剥离时 json.loads 直接抛 Unexpected UTF-8 BOM，整个出稿流程当场死掉。
-BOM_SAFE_ENCODING = "utf-8-sig"
 
-
-def load_json_file(path):
-    """BOM 安全读 JSON（utf-8-sig 对无 BOM 文件同样正确）。"""
-    with io.open(path, encoding=BOM_SAFE_ENCODING) as fh:
-        return json.loads(fh.read())
-
-
-HTML_TEMPLATE = r"""
-<!DOCTYPE html>
-<html lang="zh-CN" data-theme="__DEFAULT_THEME__">
+HTML_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<meta name="generator" content="short-drama-teardown · export_html.py V4.0.1" />
-<meta name="color-scheme" content="light dark" />
 <title>__PAGE_TITLE__</title>
 <style>
-  /* ============ 设计令牌 ============ */
   :root {
-    --bg: #0a0e14;
-    --bg-2: #0d1320;
-    --surface: #121a26;
-    --surface-2: #182433;
-    --surface-3: #1e2c3d;
-    --border: #24334a;
-    --border-soft: #1c2740;
-    --text: #e9eef7;
-    --text-muted: #93a2b8;
-    --accent: #8b8cff;
-    --accent-2: #38bdf8;
-    --accent-soft: rgba(139, 140, 255, 0.16);
-    --green: #34d399;
-    --amber: #fbbf24;
-    --purple: #c084fc;
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 18px 44px -20px rgba(0, 0, 0, 0.75);
-    --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.25);
-    --radius: 18px;
-    --radius-sm: 12px;
-    --radius-xs: 8px;
-    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    --bg: #080a0f;
+    --bg-glow: radial-gradient(ellipse 80% 45% at 50% -10%, rgba(167, 139, 250, 0.14), transparent 70%),
+               radial-gradient(ellipse 50% 35% at 90% 10%, rgba(56, 189, 248, 0.08), transparent 65%);
+    --surface: #11151f;
+    --surface-2: #171d2b;
+    --surface-glass: rgba(17, 21, 31, 0.84);
+    --border: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --text: #eef2f8;
+    --text-muted: #94a3b8;
+    --c-visual: #a78bfa;
+    --c-char: #f59e0b;
+    --c-shot: #38bdf8;
+    --c-script: #34d399;
+    --c-danger: #fb7185;
+    --shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+    --radius: 14px;
+    --radius-sm: 9px;
   }
   [data-theme="light"] {
-    --bg: #f3f5f9;
-    --bg-2: #eceff5;
+    --bg: #f5f5f2;
+    --bg-glow: radial-gradient(ellipse 80% 45% at 50% -10%, rgba(124, 58, 237, 0.07), transparent 70%);
     --surface: #ffffff;
-    --surface-2: #f6f8fb;
-    --surface-3: #eef2f7;
-    --border: #e2e8f0;
-    --border-soft: #edf1f6;
-    --text: #0f1724;
-    --text-muted: #5d6b7e;
-    --accent: #4f46e5;
-    --accent-2: #0ea5e9;
-    --accent-soft: rgba(79, 70, 229, 0.10);
-    --green: #0b8a5b;
-    --amber: #a25a06;
-    --purple: #7c3aed;
-    --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 18px 40px -22px rgba(16, 24, 40, 0.28);
-    --shadow-soft: 0 1px 2px rgba(16, 24, 40, 0.05);
+    --surface-2: #f1f3f7;
+    --surface-glass: rgba(255, 255, 255, 0.88);
+    --border: rgba(15, 23, 42, 0.1);
+    --border-strong: rgba(15, 23, 42, 0.18);
+    --text: #0f172a;
+    --text-muted: #64748b;
+    --c-visual: #7c3aed;
+    --c-char: #d97706;
+    --c-shot: #0284c7;
+    --c-script: #059669;
+    --c-danger: #e11d48;
+    --shadow: 0 6px 24px rgba(15, 23, 42, 0.06);
   }
-
   * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+  html { scroll-behavior: smooth; }
   body {
     margin: 0;
-    font-family: var(--sans);
-    background:
-      radial-gradient(1100px 520px at 12% -8%, var(--accent-soft), transparent 62%),
-      radial-gradient(900px 460px at 92% -4%, rgba(56, 189, 248, 0.10), transparent 58%),
-      var(--bg);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    background-image: var(--bg-glow);
     background-attachment: fixed;
     color: var(--text);
-    line-height: 1.72;
+    line-height: 1.65;
     -webkit-font-smoothing: antialiased;
-    font-feature-settings: "palt" 1;
   }
-  ::selection { background: var(--accent-soft); color: var(--text); }
+  .container { max-width: 1400px; margin: 0 auto; padding: 24px 24px 96px; }
 
-  .container { max-width: 1180px; margin: 0 auto; padding: 28px 22px 96px; }
-
-  /* ============ 顶部主视觉 ============ */
+  /* Hero Header */
   .hero {
-    position: relative;
-    overflow: hidden;
-    background: linear-gradient(160deg, var(--surface) 0%, var(--surface-2) 100%);
+    background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: calc(var(--radius) + 4px);
+    border-radius: 18px;
+    padding: 26px 28px;
     box-shadow: var(--shadow);
-    padding: 30px 32px 26px;
     margin-bottom: 18px;
   }
-  .hero::before {
-    content: "";
-    position: absolute; inset: -40% 55% 40% -10%;
-    background: radial-gradient(closest-side, var(--accent-soft), transparent 72%);
-    pointer-events: none;
+  .hero-top {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 18px;
+    margin-bottom: 20px;
   }
-  .hero::after {
-    content: "";
-    position: absolute; right: -6%; top: -55%;
-    width: 340px; height: 340px; border-radius: 50%;
-    background: radial-gradient(closest-side, rgba(56, 189, 248, 0.14), transparent 70%);
-    pointer-events: none;
+  .hero-title-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+  .hero h1 { margin: 0; font-size: 25px; font-weight: 800; letter-spacing: -0.02em; }
+  .edition-pill {
+    font-size: 11.5px; font-weight: 700; padding: 4px 11px; border-radius: 999px;
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(167, 139, 250, 0.22));
+    color: var(--c-char); border: 1px solid rgba(245, 158, 11, 0.35);
   }
-  .hero-main { position: relative; display: flex; flex-wrap: wrap; gap: 22px; justify-content: space-between; align-items: flex-start; }
-  .eyebrow {
-    display: inline-flex; align-items: center; gap: 8px;
-    font-size: 11.5px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
-    color: var(--accent); margin-bottom: 10px;
-  }
-  .eyebrow::before { content: ""; width: 22px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
-  .title-wrap h1 {
-    margin: 0 0 6px;
-    font-size: clamp(22px, 2.5vw, 31px);
-    line-height: 1.24;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-  }
-  .subtitle { margin: 0 0 14px; color: var(--text-muted); font-size: 13.5px; }
-
-  .meta-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .hero-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; color: var(--text-muted); }
   .meta-chip {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 5px 11px; border-radius: 999px;
-    background: var(--surface-3); border: 1px solid var(--border-soft);
-    font-size: 12.5px; color: var(--text-muted); white-space: nowrap;
-  }
-  .meta-chip b { color: var(--text); font-weight: 700; }
-  .badge {
     display: inline-flex; align-items: center; gap: 5px;
-    padding: 5px 11px; border-radius: 999px;
-    font-size: 12px; font-weight: 700; letter-spacing: 0.01em;
-    background: var(--accent-soft); color: var(--accent);
-    border: 1px solid transparent;
+    padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
   }
-  .badge.warn { background: rgba(251, 191, 36, 0.14); color: var(--amber); }
-  .badge.ok { background: rgba(52, 211, 153, 0.14); color: var(--green); }
-  .badge.os { background: rgba(192, 132, 252, 0.16); color: var(--purple); }
+  .copyright-note { font-size: 12px; color: var(--text-muted); margin-top: 8px; opacity: 0.85; }
+  .hero-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
-  .header-actions { display: flex; gap: 9px; flex-wrap: wrap; position: relative; }
+  /* Buttons */
   .btn {
-    cursor: pointer; border: 1px solid var(--border);
-    background: var(--surface-3); color: var(--text);
-    padding: 9px 15px; border-radius: 11px;
-    font-size: 13px; font-weight: 600; font-family: inherit;
-    transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+    cursor: pointer; border: 1px solid var(--border-strong); background: var(--surface-2);
+    color: var(--text); padding: 8px 14px; border-radius: var(--radius-sm); font-size: 13px; font-weight: 600;
+    transition: all 0.16s ease; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn:hover { transform: translateY(-1px); border-color: var(--c-shot); color: var(--c-shot); }
+  .btn.visual { background: rgba(167, 139, 250, 0.16); color: var(--c-visual); border-color: rgba(167, 139, 250, 0.38); }
+  .btn.visual:hover { background: var(--c-visual); color: #090b10; }
+  .btn.char { background: rgba(245, 158, 11, 0.15); color: var(--c-char); border-color: rgba(245, 158, 11, 0.38); }
+  .btn.char:hover { background: var(--c-char); color: #090b10; }
+  .btn.shot { background: rgba(56, 189, 248, 0.15); color: var(--c-shot); border-color: rgba(56, 189, 248, 0.38); }
+  .btn.shot:hover { background: var(--c-shot); color: #090b10; }
+  .btn.script { background: rgba(52, 211, 153, 0.15); color: var(--c-script); border-color: rgba(52, 211, 153, 0.38); }
+  .btn.script:hover { background: var(--c-script); color: #090b10; }
+  .btn.copied { background: var(--c-script) !important; color: #08120e !important; border-color: var(--c-script) !important; }
+  .copy-mini { padding: 5px 11px; font-size: 12px; }
+
+  /* KPI Strip */
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  .kpi-card {
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px;
+    padding: 13px 16px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .kpi-label { font-size: 11.5px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .kpi-value { font-size: 19px; font-weight: 800; color: var(--text); display: flex; align-items: center; gap: 8px; }
+  .kpi-sub { font-size: 12px; color: var(--text-muted); }
+  .mini-swatches { display: flex; gap: 5px; margin-top: 4px; }
+  .mini-dot { width: 22px; height: 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.2); }
+
+  /* Sticky Category Switcher */
+  .nav-shell {
+    position: sticky; top: 10px; z-index: 30;
+    background: var(--surface-glass); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border-strong); border-radius: 14px;
+    padding: 8px 12px; margin-bottom: 22px; box-shadow: var(--shadow);
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+  }
+  .tab-group { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tab-btn {
+    cursor: pointer; border: 1px solid transparent; background: transparent;
+    color: var(--text-muted); padding: 8px 15px; border-radius: 10px;
+    font-size: 13.5px; font-weight: 700; transition: all 0.16s ease;
     display: inline-flex; align-items: center; gap: 7px;
   }
-  .btn:hover { border-color: var(--accent); background: var(--surface); box-shadow: var(--shadow-soft); transform: translateY(-1px); }
-  .btn:active { transform: translateY(0); }
-  .btn.primary {
-    background: linear-gradient(135deg, var(--accent), var(--accent-2));
-    color: #fff; border-color: transparent;
-    box-shadow: 0 10px 24px -14px var(--accent);
+  .tab-btn:hover { color: var(--text); background: var(--surface-2); }
+  .tab-btn .count-pill {
+    font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--text-muted);
   }
-  .btn.primary:hover { color: #fff; filter: brightness(1.06); }
-  .btn.copied { background: var(--green); color: #04231a; border-color: transparent; }
+  .tab-btn.active { background: var(--surface-2); color: var(--text); border-color: var(--border-strong); }
+  .tab-btn.active[data-tab="visual"] { color: var(--c-visual); border-color: rgba(167, 139, 250, 0.45); background: rgba(167, 139, 250, 0.12); }
+  .tab-btn.active[data-tab="character"] { color: var(--c-char); border-color: rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.12); }
+  .tab-btn.active[data-tab="shot"] { color: var(--c-shot); border-color: rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.12); }
+  .tab-btn.active[data-tab="script"] { color: var(--c-script); border-color: rgba(52, 211, 153, 0.45); background: rgba(52, 211, 153, 0.12); }
 
-  .copyright-note {
-    position: relative;
-    margin-top: 18px; padding-top: 14px;
-    border-top: 1px dashed var(--border);
-    font-size: 12px; color: var(--amber); line-height: 1.6;
+  /* Category Group Banners */
+  .cat-header {
+    display: flex; align-items: center; gap: 12px; margin: 30px 0 14px;
+    padding: 0 4px;
   }
+  .cat-dot { width: 10px; height: 26px; border-radius: 999px; flex-shrink: 0; }
+  .cat-header h2 { margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -0.01em; }
+  .cat-header span { font-size: 12.5px; color: var(--text-muted); font-weight: 500; }
 
-  /* ============ 悬浮导航 ============ */
-  .nav-shell { position: sticky; top: 12px; z-index: 40; margin-bottom: 20px; }
-  .toc-bar {
-    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
-    padding: 9px 12px;
-    background: var(--surface);
-    background: color-mix(in srgb, var(--surface) 84%, transparent);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    box-shadow: var(--shadow-soft);
-    backdrop-filter: blur(12px) saturate(1.4);
-    -webkit-backdrop-filter: blur(12px) saturate(1.4);
-  }
-  .toc-label { font-size: 11.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted); margin: 0 6px 0 4px; }
-  .toc-link {
-    text-decoration: none; color: var(--text-muted);
-    padding: 7px 13px; border-radius: 999px;
-    font-size: 13px; font-weight: 600; white-space: nowrap;
-    border: 1px solid transparent;
-    transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
-  }
-  .toc-link:hover { color: var(--text); background: var(--surface-3); }
-  .toc-link.active { color: var(--accent); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 26%, transparent); }
-  .nav-progress {
-    height: 2px; margin: 6px 2px 0; border-radius: 2px; overflow: hidden;
-    background: transparent;
-  }
-  .nav-progress span {
-    display: block; height: 100%; width: 0%;
-    background: linear-gradient(90deg, var(--accent), var(--accent-2));
-    transition: width 0.1s linear;
-  }
-
-  /* ============ 卡片与章节 ============ */
+  /* Cards */
   .section-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 26px 28px;
-    margin-bottom: 22px;
-    box-shadow: var(--shadow);
-    scroll-margin-top: 96px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 24px 26px; margin-bottom: 20px; box-shadow: var(--shadow);
   }
   .section-head {
     display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
-    padding-bottom: 14px; margin-bottom: 18px;
-    border-bottom: 1px solid var(--border-soft);
+    border-bottom: 1px solid var(--border); padding-bottom: 14px; margin-bottom: 18px;
   }
-  .section-title { display: flex; align-items: center; gap: 12px; }
-  .section-num {
-    display: inline-flex; align-items: center; justify-content: center;
-    width: 30px; height: 30px; border-radius: 10px;
-    background: linear-gradient(135deg, var(--accent-soft), transparent);
-    border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
-    color: var(--accent); font-size: 13px; font-weight: 800; font-family: var(--mono);
-  }
-  .section-head h2 { margin: 0; font-size: 17.5px; font-weight: 750; letter-spacing: -0.01em; }
-  .section-desc { width: 100%; margin: -4px 0 0 42px; font-size: 12.5px; color: var(--text-muted); }
+  .section-head h3 { margin: 0; font-size: 17px; font-weight: 750; display: flex; align-items: center; gap: 8px; }
 
-  /* ============ 表格 ============ */
-  .table-wrap {
-    overflow-x: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
+  /* Visual DNA */
+  .vibe-banner {
+    background: linear-gradient(135deg, rgba(167, 139, 250, 0.12), rgba(56, 189, 248, 0.08));
+    border: 1px solid rgba(167, 139, 250, 0.28);
+    border-radius: 12px; padding: 16px 18px; font-size: 14.5px; font-weight: 600;
+    margin-bottom: 18px; line-height: 1.7;
   }
-  table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; }
-  thead th {
-    position: sticky; top: 0; z-index: 2;
-    background: var(--surface-2);
-    font-weight: 700; font-size: 12.5px; letter-spacing: 0.02em;
-    color: var(--text-muted);
-    padding: 12px 14px; text-align: left; white-space: nowrap;
-    border-bottom: 1px solid var(--border);
+  .contact-sheet-wrap { margin: 14px 0 20px; }
+  .contact-sheet-wrap img { width: 100%; border-radius: 10px; border: 1px solid var(--border); display: block; }
+  .palette-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .swatch-card {
+    display: flex; align-items: center; gap: 13px; padding: 12px 14px;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px;
+    cursor: pointer; transition: all 0.15s ease;
   }
-  tbody td { padding: 13px 14px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border-soft); }
-  tbody tr:last-child td { border-bottom: none; }
-  tbody tr { transition: background 0.12s ease; }
-  tbody tr:nth-child(even) { background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
-  tbody tr:hover { background: var(--accent-soft); }
-  .cell-name { font-weight: 750; white-space: nowrap; }
-  .timecode {
-    font-family: var(--mono); font-size: 12px;
-    white-space: nowrap; color: var(--text-muted);
-    letter-spacing: -0.02em;
-  }
-  .idx { font-family: var(--mono); font-size: 12px; color: var(--text-muted); }
+  .swatch-card:hover { transform: translateY(-2px); border-color: var(--c-visual); }
+  .swatch-box { width: 46px; height: 46px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.22); flex-shrink: 0; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.15); }
+  .swatch-hex { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 800; font-size: 14px; }
+  .swatch-info { font-size: 12.5px; line-height: 1.45; }
 
-  /* ============ 人物卡（表格首列头像） ============ */
-  .person { display: flex; align-items: center; gap: 10px; min-width: 150px; }
-  .avatar {
-    flex: 0 0 32px; width: 32px; height: 32px; border-radius: 10px;
-    display: inline-flex; align-items: center; justify-content: center;
-    font-size: 13px; font-weight: 800;
-    background: linear-gradient(135deg, var(--accent-soft), transparent);
-    border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
-    color: var(--accent);
+  .dna-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 14px; margin-bottom: 20px; }
+  .dna-card {
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px;
+    padding: 16px 18px; border-top: 2px solid rgba(167, 139, 250, 0.5);
+  }
+  .dna-card h4 { margin: 0 0 10px; font-size: 14.5px; color: var(--c-visual); font-weight: 750; }
+  .dna-kv { margin: 7px 0; font-size: 13.5px; }
+  .dna-kv b { color: var(--text); }
+
+  /* Character Design Gallery */
+  .char-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 18px; }
+  .char-card {
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px;
+    overflow: hidden; display: flex; flex-direction: column;
+    transition: border-color 0.16s ease;
+  }
+  .char-card:hover { border-color: rgba(245, 158, 11, 0.45); }
+  .char-color-bar { display: flex; height: 6px; width: 100%; }
+  .char-color-bar span { flex: 1; }
+  .char-body { padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; flex: 1; }
+  .char-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+  .char-name { font-size: 18px; font-weight: 800; color: var(--text); margin: 0; }
+  .role-badge {
+    font-size: 11.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px;
+    background: rgba(245, 158, 11, 0.16); color: var(--c-char); border: 1px solid rgba(245, 158, 11, 0.35);
+  }
+  .char-archetype {
+    font-size: 13px; color: var(--text-muted); background: var(--surface);
+    padding: 8px 12px; border-radius: 8px; border-left: 3px solid var(--c-char);
+  }
+  .char-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+  .char-swatch-pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--border); font-size: 12px; cursor: pointer;
+  }
+  .char-swatch-pill:hover { border-color: var(--c-char); }
+  .char-swatch-dot { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.25); }
+  .char-specs { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+  .spec-item {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; font-size: 12.8px;
+  }
+  .spec-item .spec-k { font-size: 11.5px; font-weight: 700; color: var(--c-char); margin-bottom: 4px; }
+  .char-prompt-wrap { margin-top: auto; padding-top: 8px; border-top: 1px dashed var(--border); }
+
+  /* Code / Prompt boxes */
+  .code-box {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+    padding: 13px 15px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.8px;
+    white-space: pre-wrap; word-break: break-word; line-height: 1.6;
+  }
+  .kit-block { margin-top: 14px; }
+  .kit-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px; gap: 8px; flex-wrap: wrap; }
+  .kit-head b { font-size: 13.8px; }
+
+  /* Tables & Toolbar */
+  .toolbar {
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 14px; margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  }
+  .toolbar input, .toolbar select {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border-strong);
+    border-radius: 8px; padding: 8px 12px; font-size: 13px; outline: none;
+  }
+  .toolbar input:focus, .toolbar select:focus { border-color: var(--c-shot); }
+  .toolbar input { min-width: 240px; flex: 1; }
+  .stats-pill { font-size: 12.5px; color: var(--text-muted); margin-left: auto; font-weight: 600; }
+
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.3px; }
+  th, td { padding: 12px 14px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--surface-2); font-weight: 700; color: var(--text); white-space: nowrap; font-size: 12.5px; }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: rgba(56, 189, 248, 0.04); }
+  .shot-id { font-weight: 800; color: var(--c-shot); white-space: nowrap; }
+  .timecode { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: nowrap; color: var(--text-muted); }
+  .prompt-box {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 12px; font-size: 12.8px; line-height: 1.55; min-width: 280px; max-width: 440px;
+    white-space: pre-wrap; word-break: break-word;
   }
 
-  /* ============ 剧本 ============ */
+  /* Script Display */
   .scene-block {
-    position: relative;
-    margin-bottom: 26px; padding: 20px 22px 18px 24px;
-    background: var(--surface-2);
-    border: 1px solid var(--border-soft);
-    border-radius: var(--radius-sm);
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px;
+    padding: 18px 20px; margin-bottom: 16px;
   }
-  .scene-block::before {
-    content: ""; position: absolute; left: 0; top: 16px; bottom: 16px; width: 3px;
-    border-radius: 3px;
-    background: linear-gradient(180deg, var(--accent), var(--accent-2));
-  }
-  .scene-block:last-child { margin-bottom: 0; }
-  .scene-title {
-    display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px;
-    font-size: 14.5px; font-weight: 750; color: var(--accent);
-    margin-bottom: 14px; letter-spacing: 0.01em;
-  }
-  .scene-title .scene-tag {
-    font-family: var(--mono); font-size: 10.5px; font-weight: 700;
-    padding: 2px 7px; border-radius: 6px;
-    background: var(--accent-soft); color: var(--accent);
-  }
+  .scene-title { font-size: 15.5px; font-weight: 800; color: var(--c-script); margin-bottom: 6px; }
+  .scene-cast { font-size: 12.5px; color: var(--text-muted); margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px dashed var(--border); }
   .action-line {
-    display: flex; gap: 9px; align-items: flex-start;
-    background: var(--surface-3);
-    border-left: 3px solid var(--amber);
-    padding: 10px 14px; margin: 11px 0;
-    border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
-    font-size: 13.5px; color: var(--text-muted);
+    background: var(--surface); border-left: 3px solid var(--c-char);
+    padding: 9px 13px; border-radius: 0 8px 8px 0; margin: 9px 0; font-size: 13.5px;
   }
-  .action-line .mark { color: var(--amber); font-weight: 800; flex: 0 0 auto; }
-  .dialogue-line {
-    margin: 12px 0 12px 2px; font-size: 15px; line-height: 1.75;
-    padding-left: 14px; border-left: 2px solid transparent;
-  }
-  .dialogue-line:hover { border-left-color: var(--border); }
-  .speaker {
-    font-weight: 750; color: var(--green);
-    margin-right: 2px;
-  }
-  .speaker.os { color: var(--purple); }
-  .os-tag {
-    display: inline-block; vertical-align: 1px;
-    font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
-    padding: 1px 6px; border-radius: 5px; margin-left: 6px;
-    background: rgba(192, 132, 252, 0.16); color: var(--purple);
-  }
-  .stage-dir { font-size: 12.5px; color: var(--text-muted); margin-left: 4px; font-style: normal; }
-  .dialogue-text { color: var(--text); }
+  .dialogue-line { margin: 9px 0 9px 10px; font-size: 14.3px; }
+  .speaker { font-weight: 800; color: var(--c-script); }
+  .speaker.os { color: var(--c-visual); }
+  .stage-dir { font-size: 12.8px; color: var(--text-muted); margin-left: 4px; }
 
-  /* ============ 骨架卡 ============ */
-  .formula-box {
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    border-left: 3px solid var(--accent);
-    border-radius: var(--radius-sm);
-    padding: 16px 18px;
-    font-family: var(--mono); font-size: 13px; line-height: 1.8;
-    white-space: pre-wrap; margin-bottom: 18px;
-    color: var(--text);
-  }
-  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-top: 18px; }
-  .sub-box {
-    background: var(--surface-2);
-    border: 1px solid var(--border-soft);
-    border-radius: var(--radius-sm);
-    padding: 18px 20px;
-  }
-  .sub-box h3 {
-    margin: 0 0 12px; font-size: 14px; font-weight: 750;
-    display: flex; align-items: center; gap: 8px;
-  }
-  .sub-box p { margin: 10px 0; font-size: 13.5px; }
-  .sub-box ul { margin: 8px 0 16px; padding-left: 20px; font-size: 13.5px; }
-  .sub-box li { margin: 5px 0; }
-  .hook-item {
-    padding: 10px 0; border-bottom: 1px dashed var(--border-soft);
-    font-size: 13.5px;
-  }
-  .hook-item:last-child { border-bottom: none; }
-  .hook-item .ev { display: block; margin-top: 4px; font-size: 12.5px; color: var(--text-muted); }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-top: 16px; }
+  .sub-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+  .sub-box h4 { margin: 0 0 10px; font-size: 14.5px; font-weight: 750; }
+  .badge { display: inline-flex; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+  .badge.ok { background: rgba(52, 211, 153, 0.16); color: var(--c-script); }
+  .badge.warn { background: rgba(245, 158, 11, 0.16); color: var(--c-char); }
+  .hidden { display: none !important; }
 
-  /* ============ 逐字稿 ============ */
-  .os-speaker { color: var(--purple); }
-  .frame-note { font-size: 12.5px; color: var(--text-muted); }
-
-  /* ============ 浮动控件 ============ */
-  .fab-top {
-    position: fixed; right: 26px; bottom: 26px; z-index: 50;
-    width: 44px; height: 44px; border-radius: 14px;
-    display: inline-flex; align-items: center; justify-content: center;
-    border: 1px solid var(--border); background: var(--surface);
-    color: var(--text-muted); box-shadow: var(--shadow); cursor: pointer;
-    opacity: 0; transform: translateY(10px); pointer-events: none;
-    transition: opacity 0.18s ease, transform 0.18s ease, color 0.15s ease;
-    font-size: 16px;
+  @media (max-width: 640px) {
+    .container { padding: 14px 12px 60px; }
+    .char-grid { grid-template-columns: 1fr; }
+    .hero { padding: 18px; }
   }
-  .fab-top.show { opacity: 1; transform: none; pointer-events: auto; }
-  .fab-top:hover { color: var(--accent); border-color: var(--accent); }
-
-  .toast {
-    position: fixed; left: 50%; bottom: 28px; z-index: 60;
-    transform: translate(-50%, 14px);
-    background: var(--surface); color: var(--text);
-    border: 1px solid var(--border); border-radius: 999px;
-    padding: 10px 18px; font-size: 13px; font-weight: 600;
-    box-shadow: var(--shadow); opacity: 0; pointer-events: none;
-    transition: opacity 0.18s ease, transform 0.18s ease;
-  }
-  .toast.show { opacity: 1; transform: translate(-50%, 0); }
-
-  /* ============ 响应式 ============ */
-  @media (max-width: 720px) {
-    .container { padding: 16px 12px 84px; }
-    .hero { padding: 22px 18px; }
-    .section-card { padding: 20px 16px; }
-    .section-desc { margin-left: 0; }
-    .toc-label { display: none; }
-    .toc-bar { gap: 6px; padding: 8px; }
-    .toc-link { padding: 6px 10px; font-size: 12px; }
-    .header-actions { width: 100%; }
-    .btn { flex: 1 1 auto; justify-content: center; }
-    .dialogue-line { font-size: 14px; }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    html { scroll-behavior: auto; }
-    * { transition: none !important; animation: none !important; }
-  }
-
   @media print {
-    /* 打印/转 PDF 强制浅色全套变量，避免 dark 主题下「深底 + 继承#000」的黑底黑字 */
-    :root, [data-theme="dark"], [data-theme="light"] {
-      --bg: #ffffff;
-      --surface: #ffffff;
-      --surface-2: #f5f7f9;
-      --surface-3: #f5f7f9;
-      --border: #c9d1d9;
-      --border-soft: #dde3ea;
-      --text: #111111;
-      --text-muted: #4a4a4a;
-      --accent: #0b4f9e;
-      --accent-2: #0b4f9e;
-      --accent-soft: rgba(11, 79, 158, 0.08);
-      --green: #0f6b2d;
-      --amber: #7a5200;
-      --purple: #5b2fc0;
-      --shadow: none;
-      --shadow-soft: none;
-    }
-    @page { margin: 14mm 12mm; }
-    body {
-      background: #fff !important; color: #111 !important;
-      background-image: none !important;
-    }
-    .nav-shell, .header-actions, .btn, .fab-top, .toast { display: none !important; }
-    .container { max-width: none; padding: 0; }
-    .hero { border: none; padding: 0 0 10px; margin-bottom: 12px; background: #fff !important; }
-    .hero::before, .hero::after { display: none !important; }
-    .section-card, .scene-block, .sub-box, .formula-box {
-      box-shadow: none !important; break-inside: avoid;
-    }
-    .section-card { border: 1px solid #c9d1d9; padding: 14px 16px; margin-bottom: 14px; }
-    .table-wrap { border-color: #c9d1d9 !important; overflow: visible !important; }
-    table, th, td { border-color: #c9d1d9 !important; }
-    thead th { position: static; background: #f5f7f9 !important; color: #111 !important; }
-    tbody tr, tbody tr:nth-child(even), tbody tr:hover { background: #fff !important; }
-    th, tr, td { background: #fff !important; color: #111 !important; }
-    tr:hover td { background: #fff !important; }
-    .action-line { background: #f5f7f9 !important; color: #111 !important; border-left-color: #7a5200 !important; }
-    .formula-box, .sub-box { background: #f5f7f9 !important; color: #111 !important; }
-    .speaker { color: #0f6b2d !important; }
-    .speaker.os { color: #5b2fc0 !important; }
-    .scene-title { color: #0b4f9e !important; }
-    .scene-block::before { background: #0b4f9e !important; }
-    .copyright-note { color: #7a5200 !important; }
-    .badge { border: 1px solid #c9d1d9 !important; background: #f5f7f9 !important; color: #111 !important; }
-    a { color: #111 !important; text-decoration: none; }
+    .nav-shell, .hero-actions, .toolbar, .copy-mini { display: none !important; }
+    body { background: #fff; color: #000; }
+    .section-card, .hero, .char-card { box-shadow: none; border-color: #ccc; break-inside: avoid; }
   }
 </style>
 </head>
 <body>
 <div class="container">
-
+  <!-- HERO HEADER -->
   <header class="hero">
-    <div class="hero-main">
-      <div class="title-wrap">
-        <div class="eyebrow">Script Teardown Report</div>
-        <h1 id="drama-title"></h1>
-        <p class="subtitle" id="drama-subtitle"></p>
-        <div class="meta-row" id="drama-meta"></div>
+    <div class="hero-top">
+      <div>
+        <div class="hero-title-row">
+          <h1 id="drama-title"></h1>
+          <span class="edition-pill">V5.1.2 剧本 × 视觉 × 角色全维蒸馏报告</span>
+        </div>
+        <div class="hero-meta" id="drama-meta"></div>
+        <div class="copyright-note">⚠️ 拆解学习用途 · 骨架、视觉画风与角色设计语法可迁移 · 原作台词与专有形象不可直接商用</div>
       </div>
-      <div class="header-actions">
-        <button class="btn" type="button" onclick="toggleTheme()" title="切换明暗主题">🌓 明暗切换</button>
-        <button class="btn" type="button" onclick="exportCSV()" title="导出逐字稿 CSV">📥 导出 CSV</button>
-        <button class="btn primary" type="button" onclick="copyScript(this)" title="复制整集剧本">📋 复制整集剧本</button>
+      <div class="hero-actions">
+        <button class="btn" onclick="toggleTheme()">🌓 明暗主题</button>
+        <button class="btn visual" id="btn-copy-style" onclick="copyStyleKit(this)">🎨 复制画风包</button>
+        <button class="btn char" id="btn-copy-chars" onclick="copyAllCharPrompts(this)">👤 复制全部角色定妆词</button>
+        <button class="btn shot" id="btn-copy-prompts" onclick="copyAllPrompts(this)">🎬 复制全部分镜词</button>
+        <button class="btn" id="btn-export-csv" onclick="exportCSV()">📥 导出分镜 CSV</button>
       </div>
     </div>
-    <div class="copyright-note">⚠️ 拆解学习用途 · 骨架与结构可迁移 · 原作台词与专有设定不可照搬商用 · 生成器 export_html.py V4.0.1</div>
+    <div class="kpi-grid" id="kpi-grid"></div>
   </header>
 
-  <div class="nav-shell">
-    <nav class="toc-bar" aria-label="章节导航">
-      <span class="toc-label">快速定位</span>
-      <a class="toc-link" href="#sec-chars" data-target="sec-chars">👤 一、人物锁定</a>
-      <a class="toc-link" href="#sec-script" data-target="sec-script">📜 二、还原剧本</a>
-      <a class="toc-link" href="#sec-skeleton" data-target="sec-skeleton">🧩 三、骨架分析</a>
-      <a class="toc-link" href="#sec-transcript" data-target="sec-transcript">📝 四、逐字逐句</a>
-    </nav>
-    <div class="nav-progress"><span id="nav-progress-bar"></span></div>
+  <!-- STICKY 5-CHANNEL CATEGORY SWITCHER -->
+  <nav class="nav-shell" id="nav-shell">
+    <div class="tab-group" id="tab-group">
+      <button class="tab-btn active" data-tab="all" onclick="switchTab('all')">✨ 全部总览</button>
+      <button class="tab-btn" data-tab="visual" id="tab-visual" onclick="switchTab('visual')">🎨 视觉画风蒸馏</button>
+      <button class="tab-btn" data-tab="character" id="tab-character" onclick="switchTab('character')">👤 人物角色设计</button>
+      <button class="tab-btn" data-tab="shot" id="tab-shot" onclick="switchTab('shot')">🎬 分镜提示词</button>
+      <button class="tab-btn" data-tab="script" id="tab-script" onclick="switchTab('script')">📜 剧本与叙事骨架</button>
+    </div>
+  </nav>
+
+  <!-- ==================== 频道 1：视觉画风蒸馏 ==================== -->
+  <div class="cat-group" data-group="visual" id="group-visual">
+    <div class="cat-header">
+      <div class="cat-dot" style="background: var(--c-visual);"></div>
+      <div>
+        <h2>视觉与画风蒸馏（Style &amp; Visual DNA）</h2>
+        <span>提炼全片光影、色板、镜头语言、包装语法与剥离剧情的可迁移画风母版</span>
+      </div>
+    </div>
+
+    <section id="sec-visual-dna" class="section-card">
+      <div class="section-head">
+        <h3>🎨《视频视觉与画风蒸馏卡》</h3>
+        <button class="btn visual" onclick="copyStyleKit(this)">📋 一键复制完整画风蒸馏包</button>
+      </div>
+      <div id="visual-summary" class="vibe-banner"></div>
+      <div id="contact-sheet-wrap" class="contact-sheet-wrap hidden">
+        <h4 style="margin: 0 0 8px; font-size: 14px; color: var(--text-muted);">🎞️ 全片视觉采样接触表（离线内联）</h4>
+        <img id="contact-sheet-img" alt="全片视觉采样接触表" />
+      </div>
+      <h4 style="margin: 4px 0 10px; font-size: 14px; color: var(--text-muted);">🎨 主导色板（点击色块复制 Hex 色值）</h4>
+      <div id="palette-grid" class="palette-grid"></div>
+      <div id="dna-grid" class="dna-grid"></div>
+      <div id="style-kit-wrap"></div>
+    </section>
   </div>
 
-  <!-- 一、唯一人物锁定表 -->
-  <section id="sec-chars" class="section-card">
-    <div class="section-head">
-      <div class="section-title">
-        <span class="section-num">01</span>
-        <h2>全集唯一出场人物视觉与称谓锁定表</h2>
+  <!-- ==================== 频道 2：主要角色人物设计 ==================== -->
+  <div class="cat-group" data-group="character" id="group-character">
+    <div class="cat-header">
+      <div class="cat-dot" style="background: var(--c-char);"></div>
+      <div>
+        <h2>人物角色设计与视觉锁定（Character Design Bible）</h2>
+        <span>核心角色 6 维美术拆解、专属色板、成品定妆生图提示词与全片防乱名锁定表</span>
       </div>
-      <span class="badge ok" id="chars-count"></span>
-      <div class="section-desc">同一张脸换瞳色 / 显本体 / 战损，一律归并为同一角色；全篇只用唯一标准名。</div>
     </div>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>唯一标准角色名</th>
-            <th>外貌与服装基线</th>
-            <th>同人形态归并（禁拆新角）</th>
-            <th>台词称谓证据</th>
-            <th>声线特征</th>
-          </tr>
-        </thead>
-        <tbody id="chars-tbody"></tbody>
-      </table>
-    </div>
-  </section>
 
-  <!-- 二、深度还原剧本 -->
-  <section id="sec-script" class="section-card">
-    <div class="section-head">
-      <div class="section-title">
-        <span class="section-num">02</span>
-        <h2>深度还原剧本</h2>
+    <section id="sec-char-designs" class="section-card">
+      <div class="section-head">
+        <h3>👤《主要角色深度人物设计卡》</h3>
+        <button class="btn char" onclick="copyAllCharPrompts(this)">📋 复制全部角色定妆提示词</button>
       </div>
-      <button class="btn" type="button" onclick="copyScript(this)">📋 复制整集剧本</button>
-      <div class="section-desc">场号 · 日夜内外 · 人物站位 · △ 动作与神态调度 · 对白与 OS/VO 分色标注。</div>
-    </div>
-    <div id="script-container"></div>
-  </section>
+      <div id="char-designs-grid" class="char-grid"></div>
+    </section>
 
-  <!-- 三、骨架分析卡 -->
-  <section id="sec-skeleton" class="section-card">
-    <div class="section-head">
-      <div class="section-title">
-        <span class="section-num">03</span>
-        <h2>骨架分析卡</h2>
+    <section id="sec-chars" class="section-card">
+      <div class="section-head">
+        <h3>🪪《全集唯一出场人物视觉与称谓锁定表》</h3>
       </div>
-      <div class="section-desc">结构公式 · 集粒度节拍表 · 钩子与 OS 信息差盘点 · 可迁移与不可迁移。</div>
-    </div>
-    <div class="formula-box" id="skeleton-formula"></div>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>集 / 段</th>
-            <th>钩子（秒位 + 手段）</th>
-            <th>冲突升级</th>
-            <th>反转 / 爽点（含 OS）</th>
-            <th>断章钩</th>
-            <th>强度</th>
-          </tr>
-        </thead>
-        <tbody id="beats-tbody"></tbody>
-      </table>
-    </div>
-    <div class="grid-2">
-      <div class="sub-box">
-        <h3>🎣 钩子与画外音（OS / VO）盘点</h3>
-        <div id="hooks-list"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>唯一标准角色名</th><th>外貌与服装基线</th><th>同人形态归并（禁拆新角）</th><th>台词称谓证据</th><th>声线特征</th></tr></thead>
+          <tbody id="chars-tbody"></tbody>
+        </table>
       </div>
-      <div class="sub-box">
-        <h3>⚖️ 可迁移 vs 不可迁移</h3>
-        <div id="transfer-list"></div>
-      </div>
-    </div>
-  </section>
+    </section>
+  </div>
 
-  <!-- 四、逐句绑定逐字稿 -->
-  <section id="sec-transcript" class="section-card">
-    <div class="section-head">
-      <div class="section-title">
-        <span class="section-num">04</span>
-        <h2>L1+L2 逐句 1:1 画面绑定逐字稿</h2>
+  <!-- ==================== 频道 3：分镜与提示词反推 ==================== -->
+  <div class="cat-group" data-group="shot" id="group-shot">
+    <div class="cat-header">
+      <div class="cat-dot" style="background: var(--c-shot);"></div>
+      <div>
+        <h2>一镜一镜分镜与视频提示词（Cut-by-Cut Shots）</h2>
+        <span>逐镜时间码、景别运镜、光影调度与 Seedance / 即梦 / 可灵 可投喂提示词</span>
       </div>
-      <span class="badge" id="transcript-count"></span>
-      <div class="section-desc">每句台词按时间码中点绑定该秒画面帧，张嘴 = 现场对白，闭嘴 = OS / 画外。</div>
     </div>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>句号</th>
-            <th>时间码</th>
-            <th>台词（正字校对后）</th>
-            <th>唯一说话人 &amp; 属性</th>
-            <th>该秒画面实录与嘴型核验</th>
-          </tr>
-        </thead>
-        <tbody id="transcript-tbody"></tbody>
-      </table>
-    </div>
-  </section>
 
+    <section id="sec-shots" class="section-card">
+      <div class="section-head">
+        <h3>🎬《一镜一镜分镜 &amp; 视频提示词反推表》</h3>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn shot" onclick="copyAllPrompts(this)">📋 复制全部视频提示词</button>
+          <button class="btn" onclick="exportCSV()">📥 导出 CSV</button>
+        </div>
+      </div>
+      <div class="toolbar">
+        <input type="text" id="shot-search" placeholder="🔍 搜索镜号、台词、运镜、人物或提示词..." oninput="renderShots()" />
+        <select id="filter-scene" onchange="renderShots()"><option value="">全部场次</option></select>
+        <select id="filter-scale" onchange="renderShots()"><option value="">全部景别</option></select>
+        <span class="stats-pill" id="shot-stats"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>镜号</th>
+              <th>场次</th>
+              <th>时间码 / 时长</th>
+              <th>景别 · 机位 · 运镜</th>
+              <th>画面主体与动作调度</th>
+              <th>光影 · 色调 · 氛围</th>
+              <th>台词 / OS / 音效</th>
+              <th>反推视频提示词（可直接投喂）</th>
+            </tr>
+          </thead>
+          <tbody id="shots-tbody"></tbody>
+        </table>
+      </div>
+      <div id="segments-wrap" style="margin-top: 22px; display: none;">
+        <h4 style="margin: 0 0 12px; font-size: 15px; color: var(--c-shot);">🎞️ Seedance 段落打包视图（15s / 30s 连续投喂）</h4>
+        <div id="segments-container"></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ==================== 频道 4：剧本与叙事骨架 ==================== -->
+  <div class="cat-group" data-group="script" id="group-script">
+    <div class="cat-header">
+      <div class="cat-dot" style="background: var(--c-script);"></div>
+      <div>
+        <h2>扒剧本与叙事骨架还原（Script &amp; Narrative）</h2>
+        <span>开机级精细还原剧本、叙事结构公式、钩子盘点与 L1+L2 逐句 1:1 绑定逐字稿</span>
+      </div>
+    </div>
+
+    <section id="sec-script" class="section-card">
+      <div class="section-head">
+        <h3>📜《深度还原剧本》</h3>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn script" onclick="copyScript(this, true)">📋 复制完整剧本（含稿头+人物表+统计）</button>
+          <button class="btn" onclick="copyScript(this, false)">📄 仅复制纯正文</button>
+        </div>
+      </div>
+      <div id="script-container"></div>
+    </section>
+
+    <section id="sec-skeleton" class="section-card">
+      <div class="section-head">
+        <h3>🧩《叙事骨架分析卡》</h3>
+      </div>
+      <div class="code-box" id="skeleton-formula" style="margin-bottom: 16px;"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>集/段</th><th>钩子（秒位+手段）</th><th>冲突升级</th><th>反转/爽点（含OS）</th><th>断章钩</th><th>强度</th></tr></thead>
+          <tbody id="beats-tbody"></tbody>
+        </table>
+      </div>
+      <div class="grid-2">
+        <div class="sub-box">
+          <h4>🎣 钩子与画外音（OS/VO）盘点</h4>
+          <div id="hooks-list"></div>
+        </div>
+        <div class="sub-box">
+          <h4>⚖️ 可迁移 vs 不可迁移</h4>
+          <div id="transfer-list"></div>
+        </div>
+      </div>
+      <div id="skeleton-extra"></div>
+    </section>
+
+    <section id="sec-transcript" class="section-card">
+      <div class="section-head">
+        <h3>📝《L1+L2 逐句 1:1 画面绑定逐字稿》</h3>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>句号</th><th>时间码</th><th>台词（正字校对后）</th><th>唯一说话人 &amp; 属性</th><th>该秒画面实录与嘴型核验</th></tr></thead>
+          <tbody id="transcript-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
 </div>
-
-<button class="fab-top" id="fab-top" type="button" title="回到顶部" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑</button>
-<div class="toast" id="toast"></div>
 
 <script>
 const DATA = __JSON_DATA__;
 
-/* ---------- 工具 ---------- */
 function esc(s) {
   if (s === null || s === undefined) return '';
-  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 
-function showToast(msg) {
-  const t = document.getElementById('toast');
-  if (!t) return;
-  t.textContent = msg;
-  t.classList.add('show');
-  clearTimeout(showToast._timer);
-  showToast._timer = setTimeout(() => t.classList.remove('show'), 1800);
+function flashCopied(btn) {
+  if (!btn) return;
+  const old = btn.innerHTML;
+  btn.classList.add('copied');
+  btn.innerHTML = '✅ 已复制';
+  setTimeout(() => { btn.classList.remove('copied'); btn.innerHTML = old; }, 1400);
 }
 
 function copyText(text, btn) {
-  const done = () => {
-    if (btn) {
-      const old = btn.innerHTML;
-      btn.classList.add('copied');
-      btn.innerHTML = '✅ 已复制';
-      setTimeout(() => { btn.classList.remove('copied'); btn.innerHTML = old; }, 1400);
-    }
-    showToast('已复制到剪贴板');
-  };
-  const fallback = () => {
-    // clipboard API 在 file:// / 非安全上下文 / 部分浏览器会被拒，退回 execCommand
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.top = '-1000px';
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand('copy');
-      document.body.removeChild(ta);
-      if (ok) { done(); return; }
-    } catch (e) {}
-    alert('当前浏览器阻止了自动复制：请手动全选剧本区内容复制。');
-  };
   if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(done).catch(fallback);
+    navigator.clipboard.writeText(text).then(() => flashCopied(btn)).catch(() => fallbackCopy(text, btn));
   } else {
-    fallback();
+    fallbackCopy(text, btn);
   }
+}
+
+function fallbackCopy(text, btn) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand('copy'); flashCopied(btn); } catch (e) {}
+  document.body.removeChild(ta);
 }
 
 function toggleTheme() {
@@ -670,388 +561,602 @@ function toggleTheme() {
   htmlEl.setAttribute('data-theme', htmlEl.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
 }
 
-/* ---------- 头部 ---------- */
-function initHeader() {
-  const m = DATA.meta || {};
-  const title = m.title || '未命名短剧';
-  const ep = m.episode || 'EP01';
-  document.getElementById('drama-title').textContent = title + ' · ' + ep;
-  document.getElementById('drama-subtitle').textContent = '剧本深度还原报告 · 逐字稿 / 还原剧本 / 骨架分析 / 画面绑定';
-
-  const scenes = DATA.script_scenes || [];
-  const chars = DATA.characters || [];
-  const trans = DATA.transcript || [];
-  document.title = title + ' · ' + ep + ' — 剧本深度还原报告';
-
-  const pills = [];
-  if (m.channel) pills.push('<span class="badge">' + esc(m.channel) + '</span>');
-  if (m.duration) pills.push('<span class="meta-chip">⏱️ 总时长 <b>' + esc(m.duration) + '</b></span>');
-  pills.push('<span class="meta-chip">🎭 场次 <b>' + scenes.length + '</b></span>');
-  pills.push('<span class="meta-chip">👤 人物 <b>' + chars.length + '</b></span>');
-  pills.push('<span class="meta-chip">💬 台词 <b>' + trans.length + '</b> 句</span>');
-  if (m.date) pills.push('<span class="meta-chip">📅 ' + esc(m.date) + '</span>');
-  document.getElementById('drama-meta').innerHTML = pills.join('');
-
-  const cc = document.getElementById('chars-count');
-  if (cc) cc.textContent = '已锁定 ' + chars.length + ' 人';
-  const tc = document.getElementById('transcript-count');
-  if (tc) tc.textContent = '共 ' + trans.length + ' 句';
+function hideEl(id) {
+  const el = document.getElementById(id);
+  if (el) el.classList.add('hidden');
 }
 
-/* ---------- CSV ---------- */
+function switchTab(tab) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('.cat-group').forEach(g => {
+    if (g.dataset.empty === '1') { g.classList.add('hidden'); return; }
+    g.classList.toggle('hidden', tab !== 'all' && g.dataset.group !== tab);
+  });
+  if (tab !== 'all') window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function initHeaderAndKPI() {
+  const m = DATA.meta || {};
+  document.getElementById('drama-title').textContent = `${m.title || '未命名视频'} · ${m.episode || 'EP01'}`;
+  const chips = [];
+  if (m.mode) chips.push(`<span class="meta-chip">${esc(m.mode)}</span>`);
+  if (m.channel) chips.push(`<span class="meta-chip">${esc(m.channel)}</span>`);
+  if (m.theme) chips.push(`<span class="meta-chip">🎭 ${esc(m.theme)}</span>`);
+  if (m.date) chips.push(`<span class="meta-chip">📅 ${esc(m.date)}</span>`);
+  document.getElementById('drama-meta').innerHTML = chips.join('');
+
+  const palette = (DATA.visual_dna && DATA.visual_dna.palette) || [];
+  const cdCount = (DATA.character_designs || []).length;
+  const chCount = (DATA.characters || []).length;
+  const shotCount = (DATA.shots || []).length;
+  const lineCount = (DATA.transcript || []).length;
+  const sceneCount = (DATA.script_scenes || []).length;
+
+  const swatchesHtml = palette.slice(0, 5).map(p => {
+    const hx = /^#[0-9A-Fa-f]{6}$/.test(String(p.hex || '').trim()) ? String(p.hex).trim() : '#333333';
+    return `<span class="mini-dot" style="background:${esc(hx)};" title="${esc(hx)}"></span>`;
+  }).join('');
+
+  document.getElementById('kpi-grid').innerHTML = `
+    <div class="kpi-card">
+      <span class="kpi-label">片长与画幅</span>
+      <div class="kpi-value">${esc(m.duration || '—')} <span style="font-size:13px; color:var(--c-shot);">${esc(m.aspect_ratio || '')}</span></div>
+      <span class="kpi-sub">拆解通道：${esc(m.channel || '标准模式')}</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">视觉画风色板</span>
+      <div class="kpi-value">${palette.length} <span style="font-size:13px; font-weight:600; color:var(--c-visual);">组核心色值</span></div>
+      <div class="mini-swatches">${swatchesHtml || '<span class="kpi-sub">未启用视觉蒸馏</span>'}</div>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">人物角色资产</span>
+      <div class="kpi-value">${cdCount} <span style="font-size:13px; font-weight:600; color:var(--c-char);">张深度设定卡</span></div>
+      <span class="kpi-sub">全片锁定唯一人物：${chCount} 位</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">分镜与剧本还原</span>
+      <div class="kpi-value">${shotCount} <span style="font-size:13px; font-weight:600; color:var(--c-shot);">镜</span> / ${lineCount} <span style="font-size:13px; font-weight:600; color:var(--c-script);">句</span></div>
+      <span class="kpi-sub">完整还原场次：${sceneCount} 场</span>
+    </div>
+  `;
+}
+
+function renderVisualDNA() {
+  const v = DATA.visual_dna;
+  if (!v || Object.keys(v).length === 0) {
+    hideEl('sec-visual-dna');
+    hideEl('btn-copy-style');
+    return false;
+  }
+  document.getElementById('visual-summary').textContent = v.one_line_vibe || '暂无一句话质感定位';
+
+  if (v.contact_sheet_data_uri) {
+    const wrap = document.getElementById('contact-sheet-wrap');
+    document.getElementById('contact-sheet-img').src = v.contact_sheet_data_uri;
+    wrap.classList.remove('hidden');
+  }
+
+  const palette = v.palette || [];
+  const pGrid = document.getElementById('palette-grid');
+  pGrid.innerHTML = palette.map(p => {
+    const safeHex = /^#[0-9A-Fa-f]{6}$/.test(String(p.hex || '').trim()) ? String(p.hex).trim() : '#333333';
+    return `
+      <div class="swatch-card" data-hex="${esc(safeHex)}" title="点击复制 ${esc(safeHex)}">
+        <div class="swatch-box" style="background:${esc(safeHex)};"></div>
+        <div class="swatch-info">
+          <div class="swatch-hex">${esc(safeHex)} <span style="font-weight:500; color:var(--text-muted); font-size:12px;">${esc(p.ratio || '')}</span></div>
+          <div><b>${esc(p.role || '')}</b> · ${esc(p.name || '')}</div>
+          <div style="color:var(--text-muted);">${esc(p.usage || '')}</div>
+        </div>
+      </div>
+    `;
+  }).join('') || '<p style="color:var(--text-muted);">未提供色板数据</p>';
+
+  pGrid.querySelectorAll('.swatch-card').forEach(card => {
+    card.addEventListener('click', () => {
+      copyText(card.dataset.hex || '', null);
+      card.style.borderColor = 'var(--c-script)';
+      setTimeout(() => { card.style.borderColor = ''; }, 900);
+    });
+  });
+
+  const sections = [
+    { title: '🖼️ 影像基底与材质肌理', items: v.medium || [] },
+    { title: '💡 光影物理与色彩变奏', items: v.lighting || [] },
+    { title: '🎥 镜头语言与剪辑呼吸', items: v.camera_pacing || [] },
+    { title: '🌫️ 氛围粒子与视觉包装', items: v.atmosphere || [] },
+    { title: '🎭 表演质感与声音 DNA', items: v.acting_sound || [] },
+  ].filter(s => s.items && s.items.length > 0);
+
+  document.getElementById('dna-grid').innerHTML = sections.map(s => `
+    <div class="dna-card">
+      <h4>${s.title}</h4>
+      ${s.items.map(kv => `<div class="dna-kv"><b>${esc(kv.label)}：</b>${esc(kv.value)}</div>`).join('')}
+    </div>
+  `).join('');
+
+  const kit = v.prompt_kit || {};
+  const kitBlocks = [];
+  if (kit.video_style_prefix) kitBlocks.push({ id: 'kit-video-prefix', title: '🎬 视频生成全局画风前缀（Seedance / 即梦 / 可灵 / HappyWan 通用）', text: kit.video_style_prefix });
+  if (kit.character_img_template) kitBlocks.push({ id: 'kit-char-img', title: '👤 同款画风 · 角色生图母版', text: kit.character_img_template });
+  if (kit.scene_img_template) kitBlocks.push({ id: 'kit-scene-img', title: '🏞️ 同款画风 · 场景空镜生图母版', text: kit.scene_img_template });
+  if (kit.negative_prompt) kitBlocks.push({ id: 'kit-neg', title: '🚫 负面防漂移提示词（Negative Prompt）', text: kit.negative_prompt });
+  if (kit.transfer_guide) kitBlocks.push({ id: 'kit-transfer', title: '🔄 跨题材迁移建议（换故事不换“味道”）', text: kit.transfer_guide });
+
+  document.getElementById('style-kit-wrap').innerHTML = kitBlocks.length ? `
+    <h4 style="margin: 18px 0 8px; font-size: 15px; color: var(--c-visual);">🧪 一键复用：可迁移画风蒸馏包（已剥离原作剧情）</h4>
+    ${kitBlocks.map(b => `
+      <div class="kit-block">
+        <div class="kit-head">
+          <b>${b.title}</b>
+          <button class="btn copy-mini" onclick="copyText(document.getElementById('${b.id}').textContent, this)">📋 复制</button>
+        </div>
+        <div class="code-box" id="${b.id}">${esc(b.text)}</div>
+      </div>
+    `).join('')}
+  ` : '';
+  return true;
+}
+
+function copyStyleKit(btn) {
+  const v = DATA.visual_dna || {};
+  const kit = v.prompt_kit || {};
+  const parts = [];
+  if (v.one_line_vibe) parts.push(`【视觉质感总括】\n${v.one_line_vibe}`);
+  if (kit.video_style_prefix) parts.push(`【视频生成全局画风前缀】\n${kit.video_style_prefix}`);
+  if (kit.character_img_template) parts.push(`【角色生图画风母版】\n${kit.character_img_template}`);
+  if (kit.scene_img_template) parts.push(`【场景空镜画风母版】\n${kit.scene_img_template}`);
+  if (kit.negative_prompt) parts.push(`【负面防漂移提示词】\n${kit.negative_prompt}`);
+  copyText(parts.join('\n\n'), btn);
+}
+
+function renderCharacterDesigns() {
+  const list = DATA.character_designs || [];
+  if (list.length === 0) {
+    hideEl('sec-char-designs');
+    hideEl('btn-copy-chars');
+    return false;
+  }
+  const grid = document.getElementById('char-designs-grid');
+  grid.innerHTML = list.map((c, idx) => {
+    const pal = (c.palette || []).map(p => ({
+      hex: /^#[0-9A-Fa-f]{6}$/.test(String(p.hex || '').trim()) ? String(p.hex).trim() : '#475569',
+      name: p.name || ''
+    }));
+    const barHtml = pal.length
+      ? pal.map(p => `<span style="background:${esc(p.hex)};"></span>`).join('')
+      : '<span style="background:var(--c-char);"></span>';
+    const pillsHtml = pal.map(p => `
+      <span class="char-swatch-pill" data-hex="${esc(p.hex)}" title="点击复制 ${esc(p.hex)}">
+        <span class="char-swatch-dot" style="background:${esc(p.hex)};"></span>
+        <b>${esc(p.hex)}</b> ${esc(p.name)}
+      </span>
+    `).join('');
+
+    const specs = [
+      { k: '面容五官与发型头饰', v: c.face_hair },
+      { k: '服装轮廓与材质肌理', v: c.costume },
+      { k: '随身标志性道具', v: c.props },
+      { k: '形态/状态变体归并', v: c.variants },
+      { k: '声线与表演记忆点', v: c.voice_acting },
+    ].filter(x => x.v);
+
+    return `
+      <article class="char-card">
+        <div class="char-color-bar">${barHtml}</div>
+        <div class="char-body">
+          <div class="char-top">
+            <h4 class="char-name">${esc(c.name)}</h4>
+            ${c.role_tag ? `<span class="role-badge">${esc(c.role_tag)}</span>` : ''}
+          </div>
+          ${c.archetype ? `<div class="char-archetype"><b>人设反差定位：</b>${esc(c.archetype)}</div>` : ''}
+          ${pillsHtml ? `<div class="char-swatches">${pillsHtml}</div>` : ''}
+          <div class="char-specs">
+            ${specs.map(sp => `<div class="spec-item"><div class="spec-k">${sp.k}</div><div>${esc(sp.v)}</div></div>`).join('')}
+          </div>
+          ${c.design_prompt ? `
+            <div class="char-prompt-wrap">
+              <div class="kit-head">
+                <b style="color:var(--c-char);">✨ 成品角色定妆生图提示词</b>
+                <button class="btn char copy-mini" onclick="copyText(document.getElementById('char-p-${idx}').textContent, this)">📋 复制定妆词</button>
+              </div>
+              <div class="code-box" id="char-p-${idx}">${esc(c.design_prompt)}</div>
+            </div>
+          ` : ''}
+        </div>
+      </article>
+    `;
+  }).join('');
+
+  grid.querySelectorAll('.char-swatch-pill').forEach(pill => {
+    pill.addEventListener('click', () => {
+      copyText(pill.dataset.hex || '', null);
+      pill.style.borderColor = 'var(--c-script)';
+      setTimeout(() => { pill.style.borderColor = ''; }, 900);
+    });
+  });
+  return true;
+}
+
+function copyAllCharPrompts(btn) {
+  const txt = (DATA.character_designs || [])
+    .filter(c => c.design_prompt)
+    .map(c => `【${c.name}${c.role_tag ? ' · ' + c.role_tag : ''}】\n${c.design_prompt}`)
+    .join('\n\n');
+  copyText(txt, btn);
+}
+
+function initFilters() {
+  const shots = DATA.shots || [];
+  const scenes = [...new Set(shots.map(s => s.scene).filter(Boolean))];
+  const scales = [...new Set(shots.map(s => (s.scale || '').split('·')[0].trim()).filter(Boolean))];
+  const sSel = document.getElementById('filter-scene');
+  scenes.forEach(sc => { const o = document.createElement('option'); o.value = sc; o.textContent = sc; sSel.appendChild(o); });
+  const scSel = document.getElementById('filter-scale');
+  scales.forEach(sc => { const o = document.createElement('option'); o.value = sc; o.textContent = sc; scSel.appendChild(o); });
+}
+
+function renderShots() {
+  const shots = DATA.shots || [];
+  if (shots.length === 0) {
+    hideEl('sec-shots');
+    hideEl('btn-export-csv');
+    hideEl('btn-copy-prompts');
+    return false;
+  }
+  const q = (document.getElementById('shot-search').value || '').toLowerCase();
+  const fScene = document.getElementById('filter-scene').value;
+  const fScale = document.getElementById('filter-scale').value;
+  const filtered = shots.filter(s => {
+    if (fScene && s.scene !== fScene) return false;
+    if (fScale && !(s.scale || '').includes(fScale)) return false;
+    if (q) {
+      const hay = [s.shot_id, s.scene, s.timecode, s.scale, s.action, s.lighting, s.audio, s.prompt].join(' ').toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  document.getElementById('shot-stats').textContent = `显示 ${filtered.length} / ${shots.length} 镜`;
+  document.getElementById('shots-tbody').innerHTML = filtered.map((s, idx) => `
+    <tr>
+      <td class="shot-id">${esc(s.shot_id)}</td>
+      <td style="white-space:nowrap;">${esc(s.scene)}</td>
+      <td class="timecode">${esc(s.timecode)}<br/>(${esc(s.duration)})</td>
+      <td>${esc(s.scale)}</td>
+      <td>${esc(s.action)}</td>
+      <td>${esc(s.lighting)}</td>
+      <td>${esc(s.audio)}</td>
+      <td>
+        <div class="prompt-box" id="prompt-${idx}">${esc(s.prompt)}</div>
+        <button class="btn copy-mini" onclick="copyText(document.getElementById('prompt-${idx}').textContent, this)">📋 复制提示词</button>
+      </td>
+    </tr>
+  `).join('');
+
+  const segs = DATA.segments || [];
+  if (segs.length > 0) {
+    document.getElementById('segments-wrap').style.display = 'block';
+    document.getElementById('segments-container').innerHTML = segs.map((seg, idx) => `
+      <div class="kit-block">
+        <div class="kit-head">
+          <b>${esc(seg.title)}</b>
+          <button class="btn shot copy-mini" onclick="copyText(document.getElementById('seg-p-${idx}').textContent, this)">📋 复制整段</button>
+        </div>
+        <div class="code-box" id="seg-p-${idx}">${esc(seg.prompt)}</div>
+      </div>
+    `).join('');
+  }
+  return true;
+}
+
+function copyAllPrompts(btn) {
+  const txt = (DATA.shots || []).map(s => `[${s.shot_id} | ${s.timecode}]\n${s.prompt}`).join('\n\n');
+  copyText(txt, btn);
+}
+
 function exportCSV() {
-  const headers = ['句号', '时间码', '台词', '唯一说话人及属性', '画面实录与嘴型核验'];
-  const rows = (DATA.transcript || []).map(t => [t.index, t.timecode, t.text, t.speaker, t.frame_note]
-    .map(v => '"' + String(v || '').replace(/"/g, '""') + '"').join(','));
+  const headers = ['镜号', '场次', '时间码', '时长', '景别机位运镜', '画面主体与动作', '光影氛围', '台词OS音效', '反推视频提示词'];
+  const rows = (DATA.shots || []).map(s => [
+    s.shot_id, s.scene, s.timecode, s.duration, s.scale, s.action, s.lighting, s.audio, s.prompt
+  ].map(v => '"' + String(v || '').replace(/"/g, '""') + '"').join(','));
   const csv = '\uFEFF' + headers.join(',') + '\n' + rows.join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = ((DATA.meta && DATA.meta.title) || 'script_teardown') + '_transcript.csv';
+  a.download = `${(DATA.meta && DATA.meta.title) || 'teardown_v5.1.2'}_shots.csv`;
   a.click();
   URL.revokeObjectURL(url);
-  showToast('CSV 已导出');
 }
 
-/* ---------- 剧本 ---------- */
 function renderScript() {
   const scenes = DATA.script_scenes || [];
-  const box = document.getElementById('script-container');
-  if (!scenes.length) {
-    box.innerHTML = '<p style="color:var(--text-muted);">暂无剧本内容。</p>';
-    return;
+  if (scenes.length === 0) {
+    hideEl('sec-script');
+    return false;
   }
-  box.innerHTML = scenes.map((sc, i) => {
+  document.getElementById('script-container').innerHTML = scenes.map(sc => {
+    const castHtml = sc.characters ? `<div class="scene-cast"><b>出场人物：</b>${esc(sc.characters)}</div>` : '';
     const blocks = (sc.blocks || []).map(b => {
-      if (b.type === 'action') {
-        return '<div class="action-line"><span class="mark">△</span><span>' + esc(b.text) + '</span></div>';
-      }
-      const spk = b.speaker || '';
-      const isOS = spk.indexOf('OS') >= 0 || spk.indexOf('VO') >= 0 || spk.indexOf('画外') >= 0;
-      const tag = isOS ? '<span class="os-tag">OS</span>' : '';
-      const dir = b.direction ? '<span class="stage-dir">（' + esc(b.direction) + '）</span>' : '';
-      return '<div class="dialogue-line"><span class="speaker' + (isOS ? ' os' : '') + '">' +
-        esc(spk) + '</span>' + tag + dir + '：<span class="dialogue-text">' + esc(b.text) + '</span></div>';
+      const tcTag = b.timecode ? `<span class="timecode" style="margin-right:6px;">[${esc(b.timecode)}]</span>` : '';
+      if (b.type === 'action') return `<div class="action-line">${tcTag}△ ${esc(b.text)}</div>`;
+      const isOS = (b.speaker || '').includes('OS') || (b.speaker || '').includes('VO');
+      return `<div class="dialogue-line">${tcTag}<span class="speaker ${isOS ? 'os' : ''}">${esc(b.speaker)}</span>${b.direction ? `<span class="stage-dir">（${esc(b.direction)}）</span>` : ''}：${esc(b.text)}</div>`;
     }).join('');
-    return '<div class="scene-block"><div class="scene-title"><span class="scene-tag">SCENE ' +
-      String(i + 1).padStart(2, '0') + '</span><span>' + esc(sc.header) + '</span></div>' + blocks + '</div>';
+    return `<div class="scene-block"><div class="scene-title">${esc(sc.header)}</div>${castHtml}${blocks}</div>`;
   }).join('');
+  return true;
 }
 
-function copyScript(btn) {
-  const txt = (DATA.script_scenes || []).map(sc => {
+function copyScript(btn, fullFormat = true) {
+  const m = DATA.meta || {};
+  const scenes = DATA.script_scenes || [];
+  const chars = DATA.characters || [];
+  const parts = [];
+
+  if (fullFormat) {
+    parts.push('拆解学习用途 · 骨架与视听结构可迁移 · 原作台词不可照搬');
+    parts.push(`《${m.title || '未命名短剧'}》${m.episode || 'EP01'} 深度还原剧本`);
+    parts.push(`总时长：${m.duration || '未知'} ｜ 画幅：${m.aspect_ratio || '未知'} ｜ 进场通道：${m.channel || '通道 B'}`);
+    if (m.basis) parts.push(`逐字稿依据：${m.basis}`);
+    if (chars.length > 0) {
+      parts.push('');
+      parts.push('【唯一出场人物视觉与称谓锁定表】');
+      chars.forEach((c, idx) => {
+        parts.push(`${idx + 1}. ${c.name}：${c.appearance}${c.voice ? '（声线：' + c.voice + '）' : ''}`);
+      });
+    }
+    parts.push('');
+    parts.push('【剧本正文】');
+  }
+
+  let dialogueCount = 0;
+  let osCount = 0;
+  let actionCount = 0;
+  const sceneSummary = [];
+
+  scenes.forEach(sc => {
+    sceneSummary.push(sc.header);
     const lines = [sc.header];
+    if (sc.characters) lines.push(`人物：${sc.characters}`);
+    lines.push('');
     (sc.blocks || []).forEach(b => {
-      if (b.type === 'action') lines.push('△ ' + b.text);
-      else lines.push((b.speaker || '') + (b.direction ? '（' + b.direction + '）' : '') + '：' + b.text);
+      const tcPrefix = b.timecode ? `[${b.timecode}] ` : '';
+      if (b.type === 'action') {
+        actionCount++;
+        lines.push(`${tcPrefix}△ ${b.text}`);
+      } else {
+        dialogueCount++;
+        if ((b.speaker || '').includes('OS') || (b.speaker || '').includes('VO')) osCount++;
+        lines.push(`${tcPrefix}${b.speaker}${b.direction ? '（' + b.direction + '）' : ''}`);
+        lines.push(b.text);
+      }
+      lines.push('');
     });
-    return lines.join('\n');
-  }).join('\n\n');
-  if (!txt.trim()) { showToast('暂无可复制的剧本内容'); return; }
-  copyText(txt, btn);
+    parts.push(lines.join('\n').trimEnd());
+  });
+
+  if (fullFormat) {
+    parts.push('');
+    parts.push('【稿尾统计】');
+    parts.push(`场次清单（共 ${scenes.length} 场）：${sceneSummary.join(' / ')}`);
+    parts.push(`动作调度行（△）：${actionCount} 处 ｜ 台词总句数：${dialogueCount} 句（其中 OS/VO ${osCount} 处）`);
+  }
+
+  copyText(parts.join('\n\n'), btn);
 }
 
-/* ---------- 骨架 ---------- */
 function renderSkeleton() {
-  const sk = DATA.skeleton || {};
+  const sk = DATA.skeleton;
+  const hasExtra = ['cross_episode_matrix', 'dialogue_function', 'strengths'].some(k => (sk && (sk[k] || []).length > 0));
+  const hasLists = sk && (((sk.transferable || []).length > 0) || ((sk.non_transferable || []).length > 0));
+  if (!sk || (!sk.formula && !(sk.beats || []).length && !(sk.hooks || []).length && !hasExtra && !hasLists)) {
+    hideEl('sec-skeleton');
+    return false;
+  }
   document.getElementById('skeleton-formula').textContent = sk.formula || '暂无结构公式';
-
-  const beats = sk.beats || [];
-  const tb = document.getElementById('beats-tbody');
-  tb.innerHTML = beats.length ? beats.map((b, i) => (
-    '<tr><td class="cell-name">' + esc(b.unit) + '</td>' +
-    '<td>' + esc(b.hook) + '</td>' +
-    '<td>' + esc(b.escalation) + '</td>' +
-    '<td>' + esc(b.twist) + '</td>' +
-    '<td>' + esc(b.cliffhanger) + '</td>' +
-    '<td><span class="badge">' + esc(b.intensity) + '</span></td></tr>'
-  )).join('') : '<tr><td colspan="6" style="color:var(--text-muted);">暂无节拍数据</td></tr>';
-
-  const hooks = sk.hooks || [];
-  document.getElementById('hooks-list').innerHTML = hooks.length ? hooks.map(h => (
-    '<div class="hook-item"><b>' + esc(h.type) + '</b>：' + esc(h.method) +
-    '<span class="ev">原样证据：' + esc(h.evidence) + '</span></div>'
-  )).join('') : '<p style="color:var(--text-muted);">暂无</p>';
-
-  const tr = sk.transferable || [];
-  const nt = sk.non_transferable || [];
-  document.getElementById('transfer-list').innerHTML =
-    '<p><span class="badge ok">可迁移骨架</span></p>' +
-    '<ul>' + tr.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' +
-    '<p><span class="badge warn">不可迁移表达</span></p>' +
-    '<ul>' + nt.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>';
-}
-
-/* ---------- 人物 + 逐字稿 ---------- */
-function initialOf(name) {
-  const clean = String(name || '?').replace(/[（(].*?[)）]/g, '').trim();
-  return clean ? clean.charAt(0) : '?';
+  document.getElementById('beats-tbody').innerHTML = (sk.beats || []).map(b => `
+    <tr>
+      <td><b>${esc(b.unit)}</b></td>
+      <td>${esc(b.hook)}</td>
+      <td>${esc(b.escalation)}</td>
+      <td>${esc(b.twist)}</td>
+      <td>${esc(b.cliffhanger)}</td>
+      <td>${esc(b.intensity)}</td>
+    </tr>
+  `).join('');
+  document.getElementById('hooks-list').innerHTML = (sk.hooks || []).map(h => `
+    <p><b>${esc(h.type)}</b>：${esc(h.method)}<br/><span style="color:var(--text-muted); font-size:12.5px;">原样证据：${esc(h.evidence)}</span></p>
+  `).join('') || '<p style="color:var(--text-muted);">暂无</p>';
+  document.getElementById('transfer-list').innerHTML = `
+    <p><span class="badge ok">可迁移骨架</span></p>
+    <ul>${(sk.transferable || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+    <p><span class="badge warn">不可迁移表达</span></p>
+    <ul>${(sk.non_transferable || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+  `;
+  // 可选扩展段（模板 §二补 / §四 / §六），有数据才渲染，避免静默丢失
+  const extra = [];
+  if ((sk.cross_episode_matrix || []).length) {
+    extra.push(`
+      <h4 style="margin:20px 0 10px; font-size:15px;">📊 跨集卡点矩阵（全剧一表）</h4>
+      <div class="table-wrap"><table>
+        <thead><tr><th>集号</th><th>性质</th><th>卡点秒数</th><th>钩子类型</th><th>轮换规律</th></tr></thead>
+        <tbody>${sk.cross_episode_matrix.map(r => `<tr><td><b>${esc(r.episode)}</b></td><td>${esc(r.nature)}</td><td>${esc(r.second)}</td><td>${esc(r.type)}</td><td>${esc(r.rotation)}</td></tr>`).join('')}</tbody>
+      </table></div>
+    `);
+  }
+  if ((sk.dialogue_function || []).length) {
+    extra.push(`
+      <h4 style="margin:20px 0 10px; font-size:15px;">🗣️ 台词与画外音功能层</h4>
+      <div class="table-wrap"><table>
+        <thead><tr><th>时间码</th><th>属性</th><th>台词</th><th>功能</th></tr></thead>
+        <tbody>${sk.dialogue_function.map(r => `<tr><td class="timecode">${esc(r.timecode)}</td><td>${esc(r.attribute)}</td><td>${esc(r.text)}</td><td>${esc(r.function)}</td></tr>`).join('')}</tbody>
+      </table></div>
+    `);
+  }
+  if ((sk.strengths || []).length) {
+    extra.push(`
+      <h4 style="margin:20px 0 10px; font-size:15px;">✅ 优点盘点（值得学的点）</h4>
+      <div class="table-wrap"><table>
+        <thead><tr><th>#</th><th>优点</th><th>证据（引逐字稿）</th><th>所属层</th></tr></thead>
+        <tbody>${sk.strengths.map(r => `<tr><td>${esc(r.index)}</td><td>${esc(r.point)}</td><td>${esc(r.evidence)}</td><td>${esc(r.layer)}</td></tr>`).join('')}</tbody>
+      </table></div>
+    `);
+  }
+  document.getElementById('skeleton-extra').innerHTML = extra.join('');
+  return true;
 }
 
 function renderCharactersAndTranscript() {
   const chars = DATA.characters || [];
-  document.getElementById('chars-tbody').innerHTML = chars.length ? chars.map(c => (
-    '<tr>' +
-    '<td><div class="person"><span class="avatar">' + esc(initialOf(c.name)) + '</span>' +
-    '<span class="cell-name">' + esc(c.name) + '</span></div></td>' +
-    '<td>' + esc(c.appearance) + '</td>' +
-    '<td>' + esc(c.variants) + '</td>' +
-    '<td>' + esc(c.evidence) + '</td>' +
-    '<td>' + esc(c.voice) + '</td></tr>'
-  )).join('') : '<tr><td colspan="5" style="color:var(--text-muted);">暂无人物档案</td></tr>';
-
-  const trans = DATA.transcript || [];
-  document.getElementById('transcript-tbody').innerHTML = trans.length ? trans.map(t => {
-    const spk = t.speaker || '';
-    const isOS = spk.indexOf('OS') >= 0 || spk.indexOf('VO') >= 0 || spk.indexOf('画外') >= 0;
-    const tag = isOS ? '<span class="os-tag">OS</span>' : '';
-    return '<tr>' +
-      '<td class="idx">' + esc(t.index) + '</td>' +
-      '<td class="timecode">' + esc(t.timecode) + '</td>' +
-      '<td>' + esc(t.text) + '</td>' +
-      '<td><b class="' + (isOS ? 'os-speaker' : '') + '">' + esc(spk) + '</b>' + tag + '</td>' +
-      '<td class="frame-note">' + esc(t.frame_note) + '</td></tr>';
-  }).join('') : '<tr><td colspan="5" style="color:var(--text-muted);">暂无逐句数据</td></tr>';
-}
-
-/* ---------- 交互：滚动进度 / 目录高亮 / 回顶 ---------- */
-function initScrollUI() {
-  const bar = document.getElementById('nav-progress-bar');
-  const fab = document.getElementById('fab-top');
-  const links = Array.prototype.slice.call(document.querySelectorAll('.toc-link'));
-  const sections = links.map(l => document.getElementById(l.getAttribute('data-target'))).filter(Boolean);
-
-  function onScroll() {
-    const doc = document.documentElement;
-    const max = doc.scrollHeight - doc.clientHeight;
-    const pct = max > 0 ? (doc.scrollTop / max) * 100 : 0;
-    if (bar) bar.style.width = pct.toFixed(2) + '%';
-    if (fab) fab.classList.toggle('show', doc.scrollTop > 420);
-
-    let current = null;
-    const probe = window.scrollY + 140;
-    sections.forEach(sec => { if (sec.offsetTop <= probe) current = sec.id; });
-    links.forEach(l => l.classList.toggle('active', l.getAttribute('data-target') === current));
+  let hasChars = false;
+  if (chars.length === 0) {
+    hideEl('sec-chars');
+  } else {
+    hasChars = true;
+    document.getElementById('chars-tbody').innerHTML = chars.map(c => `
+      <tr>
+        <td><b>${esc(c.name)}</b></td>
+        <td>${esc(c.appearance)}</td>
+        <td>${esc(c.variants)}</td>
+        <td>${esc(c.evidence)}</td>
+        <td>${esc(c.voice)}</td>
+      </tr>
+    `).join('');
   }
-  window.addEventListener('scroll', onScroll, { passive: true });
-  window.addEventListener('resize', onScroll);
-  onScroll();
+  const trans = DATA.transcript || [];
+  let hasTrans = false;
+  if (trans.length === 0) {
+    hideEl('sec-transcript');
+  } else {
+    hasTrans = true;
+    document.getElementById('transcript-tbody').innerHTML = trans.map(t => `
+      <tr>
+        <td>${esc(t.index)}</td>
+        <td class="timecode">${esc(t.timecode)}</td>
+        <td>${esc(t.text)}</td>
+        <td><b>${esc(t.speaker)}</b></td>
+        <td>${esc(t.frame_note)}</td>
+      </tr>
+    `).join('');
+  }
+  return { hasChars, hasTrans };
 }
 
-initHeader();
-renderScript();
-renderSkeleton();
-renderCharactersAndTranscript();
-initScrollUI();
+initHeaderAndKPI();
+initFilters();
+const hasVisualDNA = renderVisualDNA();
+const hasCharDesigns = renderCharacterDesigns();
+const hasShots = renderShots();
+const hasScript = renderScript();
+const hasSkeleton = renderSkeleton();
+const { hasChars, hasTrans } = renderCharactersAndTranscript();
+
+function markGroup(groupId, tabId, hasAny) {
+  const g = document.getElementById(groupId);
+  if (!hasAny) {
+    if (g) { g.dataset.empty = '1'; g.classList.add('hidden'); }
+    hideEl(tabId);
+  }
+}
+markGroup('group-visual', 'tab-visual', hasVisualDNA);
+markGroup('group-character', 'tab-character', hasCharDesigns || hasChars);
+markGroup('group-shot', 'tab-shot', hasShots);
+markGroup('group-script', 'tab-script', hasScript || hasSkeleton || hasTrans);
 </script>
 </body>
 </html>
 """
 
 
-EXAMPLE_DATA = {
-    "meta": {
-        "title": "示例短剧",
-        "episode": "EP01",
-        "channel": "通道 B（直接发视频 · 强视觉锚定）",
-        "duration": "00:15",
-        "date": "2026-11-16",
-    },
-    "characters": [
-        {
-            "name": "涂山瑶（涂山老祖宗）",
-            "appearance": "浅灰白汉服，黑长发",
-            "variants": "常态黑瞳 / 施法黄金瞳 / 九条白尾",
-            "evidence": "00:05 称「瑶瑶」",
-            "voice": "清冷御姐音",
-        }
-    ],
-    "transcript": [
-        {
-            "index": 1,
-            "timecode": "00:03.000-00:06.000",
-            "text": "瑶瑶，守好家。",
-            "speaker": "褐衣长发男（现场对白）",
-            "frame_note": "00:04.5 褐衣长发男抱拳张嘴说话",
-        }
-    ],
-    "script_scenes": [
-        {
-            "header": "第 1 场 · 古树林（日 · 外 · 00:00-00:15）",
-            "blocks": [
-                {"type": "action", "text": "古树参天，微风拂动落叶。"},
-                {"type": "dialogue", "speaker": "褐衣长发男", "direction": "抱拳拱手", "text": "瑶瑶，守好家。"},
-                {"type": "dialogue", "speaker": "涂山瑶（OS）", "direction": "嘴唇紧闭，瞳孔微泛金光",
-                 "text": "这一世，休想再动我涂山一分。"},
-            ],
-        }
-    ],
-    "skeleton": {
-        "formula": "1场戏 · 3拍：前3秒氛围建立 → 第4秒同伴托付 → 第10秒女主OS亮底牌",
-        "beats": [
-            {"unit": "EP01", "hook": "00:00 古树冷调背影", "escalation": "灵源危机交代",
-             "twist": "00:10 金瞳OS亮底牌", "cliffhanger": "00:14 树林异动", "intensity": "4/5"}
-        ],
-        "hooks": [{"type": "OS信息差钩", "method": "闭口金瞳反差", "evidence": "这一世，休想再动我涂山一分。"}],
-        "transferable": ["同伴托付后接主角闭口OS反转预期"],
-        "non_transferable": ["涂山瑶专有名词与具体台词"],
-    },
-}
-
-TRANSCRIPT_KEYS = ("index", "timecode", "text", "speaker", "frame_note")
-CHARACTER_KEYS = ("name", "appearance", "variants", "evidence", "voice")
-BEAT_KEYS = ("unit", "hook", "escalation", "twist", "cliffhanger", "intensity")
+def encode_image_data_uri(img_path: str) -> str:
+    if not img_path or not os.path.exists(img_path):
+        return ""
+    ext = os.path.splitext(img_path)[1].lower().lstrip(".")
+    mime = "image/png" if ext == "png" else "image/jpeg"
+    raw = open(img_path, "rb").read()
+    b64 = base64.b64encode(raw).decode("ascii")
+    return f"data:{mime};base64,{b64}"
 
 
-def validate_data(data):
-    """字段体检（V4.0.1）：返回 (blocking_errors, warnings)。
-    blocking 为空才允许出报告；warnings 逐条打印，避免「静默产出四块空白报告」。"""
-    errors, warnings = [], []
-    if not isinstance(data, dict):
-        return ["顶层必须是 JSON 对象 {...}"], []
-
-    scenes = data.get("script_scenes") or []
-    transcript = data.get("transcript") or []
-    if not isinstance(scenes, list):
-        errors.append("script_scenes 必须是数组")
-        scenes = []
-    if not isinstance(transcript, list):
-        errors.append("transcript 必须是数组")
-        transcript = []
-    if not scenes and not transcript:
-        errors.append("transcript 与 script_scenes 同时为空——没有任何可渲染内容，拒绝出稿")
-
-    if not isinstance(data.get("meta"), dict):
-        warnings.append("缺 meta 对象（title/episode/channel/duration/date），标题将显示「未命名短剧」")
-    if not transcript:
-        warnings.append("transcript 为空：第四节《逐句 1:1 逐字稿》与 CSV 导出将为空表")
-    if not scenes:
-        warnings.append("script_scenes 为空：第二节《深度还原剧本》将为空")
-    if not data.get("characters"):
-        warnings.append("characters 为空：第一节《唯一人物锁定表》将为空")
-    sk = data.get("skeleton")
-    if not isinstance(sk, dict):
-        warnings.append("缺 skeleton 对象：第三节《骨架分析卡》将为空")
-
-    for i, t in enumerate(transcript, 1):
-        if not isinstance(t, dict):
-            warnings.append(f"transcript 第 {i} 条不是对象")
-            continue
-        miss = [k for k in TRANSCRIPT_KEYS if k not in t]
-        if miss:
-            warnings.append(f"transcript 第 {i} 条缺字段 {miss}（HTML 该列会空）")
-    for i, c in enumerate(data.get("characters") or [], 1):
-        if not isinstance(c, dict):
-            warnings.append(f"characters 第 {i} 条不是对象")
-            continue
-        miss = [k for k in CHARACTER_KEYS if k not in c]
-        if miss:
-            warnings.append(f"characters 第 {i} 条缺字段 {miss}")
-    for i, sc in enumerate(scenes, 1):
-        if not isinstance(sc, dict):
-            warnings.append(f"script_scenes 第 {i} 场不是对象")
-            continue
-        if not sc.get("header"):
-            warnings.append(f"script_scenes 第 {i} 场缺 header（场号/日夜内外/起止秒）")
-        blocks = sc.get("blocks") or []
-        if not isinstance(blocks, list):
-            warnings.append(f"script_scenes 第 {i} 场 blocks 不是数组")
-            continue
-        for j, b in enumerate(blocks, 1):
-            if not isinstance(b, dict):
-                warnings.append(f"第 {i} 场第 {j} 个 block 不是对象")
-                continue
-            btype = b.get("type", "dialogue")
-            if btype not in ("action", "dialogue"):
-                warnings.append(f"第 {i} 场第 {j} 个 block 的 type={btype!r} 非法（只认 action/dialogue）")
-            if btype == "dialogue":
-                miss = [k for k in ("speaker", "text") if not b.get(k)]
-                if miss:
-                    warnings.append(f"第 {i} 场第 {j} 条对白缺 {miss}")
-            elif not b.get("text"):
-                warnings.append(f"第 {i} 场第 {j} 条动作缺 text")
-    if isinstance(sk, dict):
-        if not sk.get("formula"):
-            warnings.append("skeleton.formula 为空：结构公式区将显示「暂无结构公式」")
-        for i, b in enumerate(sk.get("beats") or [], 1):
-            miss = [k for k in BEAT_KEYS if k not in b]
-            if miss:
-                warnings.append(f"skeleton.beats 第 {i} 条缺字段 {miss}")
-    return errors, warnings
-
-
-def build_html(data: dict, theme: str = "light") -> str:
-    meta = data.get("meta", {}) if isinstance(data, dict) else {}
-    title = f"{meta.get('title', '短剧扒剧本')} · {meta.get('episode', 'EP01')} — 剧本深度还原报告"
-    safe_json = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
-    out = HTML_TEMPLATE.replace("__DEFAULT_THEME__", "dark" if theme == "dark" else "light")
-    out = out.replace("__PAGE_TITLE__", html.escape(title))
+def build_html(data: dict, contact_sheet_path: str = None) -> str:
+    payload = json.loads(json.dumps(data, ensure_ascii=False))
+    # 仅在视觉轨道确有内容时注入接触表，避免 script 模式凭空生成空 visual_dna 触发空白频道
+    vd = payload.get("visual_dna")
+    if contact_sheet_path and os.path.exists(contact_sheet_path) and isinstance(vd, dict) and vd:
+        vd["contact_sheet_data_uri"] = encode_image_data_uri(contact_sheet_path)
+    meta = payload.get("meta", {})
+    title = f"{meta.get('title', '短剧拉片')} · {meta.get('episode', 'EP01')} — V5.1.2 全维蒸馏报告"
+    safe_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+    out = HTML_TEMPLATE.replace("__PAGE_TITLE__", html.escape(title))
     out = out.replace("__JSON_DATA__", safe_json)
     return out
 
 
 def selftest():
-    demo = EXAMPLE_DATA
+    demo = {
+        "meta": {
+            "title": "示例短剧",
+            "episode": "EP01",
+            "mode": "全量双轨（扒剧本 + 视觉/角色蒸馏）",
+            "channel": "通道 B（直接发视频 · 强视觉锚定）",
+            "aspect_ratio": "16:9 横屏",
+            "duration": "00:15",
+            "date": "2026-12-30",
+        },
+        "visual_dna": {
+            "one_line_vibe": "16:9 暗调写实雨夜电影感｜冷青灰暗影(#1E262E) + 警示红点缀(#D93829)。",
+            "palette": [
+                {"role": "主色", "name": "冷青灰暗影", "hex": "#1E262E", "ratio": "60%", "usage": "夜色车厢"},
+                {"role": "辅色", "name": "暖米白", "hex": "#D8CFC2", "ratio": "30%", "usage": "人物受光面"},
+                {"role": "点缀色", "name": "警示红", "hex": "#D93829", "ratio": "10%", "usage": "启动键红圈"},
+            ],
+            "prompt_kit": {
+                "video_style_prefix": "16:9 横屏实拍电影质感，暗调冷青灰影调。",
+                "negative_prompt": "禁止塑料磨皮。",
+            },
+        },
+        "character_designs": [
+            {
+                "name": "老师傅",
+                "role_tag": "核心男主",
+                "archetype": "粗犷外表 × 极度专业救场修车大师",
+                "palette": [{"hex": "#1E3A5F", "name": "深蓝工装"}, {"hex": "#8B5A2B", "name": "古铜肤色"}],
+                "face_hair": "短寸灰黑发、微皱眉头、手背青筋分明",
+                "costume": "深蓝色厚帆布连体修车工装、袖口微卷",
+                "props": "金属扳手、手电筒",
+                "variants": "全程统一工装",
+                "voice_acting": "沉稳低哑中年男声，语速果断",
+                "design_prompt": "电影实拍剧照质感，中年修车师傅穿深蓝厚帆布工装，短寸发、肤质真实无磨皮，暗调冷青雨夜侧光。",
+            }
+        ],
+        "characters": [{"name": "老师傅", "appearance": "深蓝工装", "variants": "统一", "evidence": "00:01", "voice": "沉稳男声"}],
+        "transcript": [{"index": 1, "timecode": "00:01-00:04", "text": "别碰！松手！", "speaker": "老师傅", "frame_note": "攥住手腕"}],
+        "script_scenes": [{"header": "第1场", "characters": "老师傅", "blocks": [{"type": "action", "text": "暴雨夜车内。"}]}],
+        "skeleton": {"formula": "3场戏", "beats": [], "hooks": [], "transferable": ["前3秒拦截"], "non_transferable": ["台词"],
+                     "cross_episode_matrix": [{"episode": "EP-SENTINEL-01", "nature": "头部全量", "second": "0", "type": "悬念", "rotation": "动作钩起手"}],
+                     "dialogue_function": [{"timecode": "00:01-00:04", "attribute": "对白", "text": "别碰！松手！", "function": "冲突"}],
+                     "strengths": [{"index": "1", "point": "断章钩停在动作最高点", "evidence": "00:04", "layer": "L1"}]},
+        "shots": [{"shot_id": "S01", "scene": "第1场", "timecode": "00:00-00:01", "duration": "1s", "scale": "特写", "action": "按钮亮红圈", "lighting": "冷暗光", "audio": "雨声", "prompt": "16:9 特写缓慢推镜。"}],
+    }
     html_out = build_html(demo)
     assert "<!DOCTYPE html>" in html_out
-    assert "剧本深度还原报告" in html_out
-    assert "涂山瑶（涂山老祖宗）" in html_out
-    # V4.0.1：占位符必须全部替换；默认浅色主题；打印块含浅色变量
-    for ph in ("__DEFAULT_THEME__", "__PAGE_TITLE__", "__JSON_DATA__"):
-        assert ph not in html_out, ph
-    assert 'data-theme="light"' in html_out
-    assert '<html lang="zh-CN" data-theme="dark">' in build_html(demo, theme="dark")
-    assert "--surface-2: #f5f7f9;" in html_out          # 打印强制浅色
-    assert ".action-line { background: #f5f7f9 !important;" in html_out
-    # 复制按钮必须有降级回退
-    assert "execCommand('copy')" in html_out
-    # 字段体检
-    errs, warns = validate_data(demo)
-    assert errs == [] and warns == [], (errs, warns)
-    errs2, _ = validate_data({"meta": {"title": "空"}, "transcript": [], "script_scenes": []})
-    assert errs2, "空内容必须被拦下"
-    _, warns3 = validate_data({"meta": {}, "characters": [{"name": "甲"}],
-                               "transcript": [{"index": 1}],
-                               "script_scenes": [{"blocks": [{"type": "dialogue"}]}]})
-    assert any("缺字段" in w for w in warns3), warns3
-    # </script> 注入必须转义
-    evil = {"meta": {"title": "x"}, "transcript": [{"index": 1, "text": "</script><b>x</b>"}],
-            "script_scenes": [{"header": "s", "blocks": []}]}
-    assert "</script><b>x</b>" not in build_html(evil)
-    # V4.0.1 补丁回归：带 UTF-8 BOM 的 data.json 必须能读（Windows 手写 JSON 常见坑）
-    import tempfile
-    bom_path = os.path.join(tempfile.gettempdir(), "export_html_bom_selftest.json")
-    with io.open(bom_path, "w", encoding="utf-8-sig") as fh:
-        fh.write(json.dumps(EXAMPLE_DATA, ensure_ascii=False))
-    try:
-        assert load_json_file(bom_path)["meta"]["title"] == EXAMPLE_DATA["meta"]["title"]
-    finally:
-        os.remove(bom_path)
-    print("selftest OK (HTML length:", len(html_out), "chars)")
-
-
-VALUE_OPTS = ("--out", "--theme")
-
-
-def split_argv(argv):
-    positional, opts = [], {}
-    i = 0
-    while i < len(argv):
-        a = argv[i]
-        if a in VALUE_OPTS:
-            if i + 1 >= len(argv):
-                print(f"错误：参数 {a} 缺少数值/路径")
-                sys.exit(2)
-            opts[a] = argv[i + 1]
-            i += 2
-        elif a.startswith("--"):
-            opts[a] = True
-            i += 1
-        else:
-            positional.append(a)
-            i += 1
-    return positional, opts
+    assert "switchTab(" in html_out
+    assert "renderCharacterDesigns(" in html_out
+    assert "copyAllCharPrompts(" in html_out
+    edge = {
+        "meta": {"title": "测试<script>alert(1)</script>", "mode": "仅扒视频视觉蒸馏"},
+        "visual_dna": {"one_line_vibe": "单轨测试", "palette": [{"hex": "';alert(1);//"}]},
+    }
+    html_edge = build_html(edge)
+    assert "<script>alert(1)</script>" not in html_edge
+    # 用示例数据哨兵值验证 skeleton 扩展段确实进入 payload（而非仅存在于静态模板字符串里）
+    assert "EP-SENTINEL-01" in html_out and "skeleton-extra" in html_out
+    # 无视觉轨道时传接触表不得凭空注入 visual_dna
+    script_only = {"meta": {"title": "仅剧本"}, "script_scenes": [{"header": "第1场"}]}
+    h_script = build_html(script_only, contact_sheet_path=__file__)
+    assert '"visual_dna"' not in h_script[h_script.find('const DATA = '):h_script.find('const DATA = ') + 400]
+    print("selftest OK (V5.1.2 studio UI:", len(html_out), "chars; XSS/edge-safe + skeleton扩展段哨兵 + 接触表注入隔离 verified)")
 
 
 if __name__ == "__main__":
@@ -1059,48 +1164,26 @@ if __name__ == "__main__":
         selftest()
         sys.exit(0)
 
-    argv = sys.argv[1:]
-    if "--write-example" in argv:
-        args, opts = split_argv([a for a in argv if a != "--write-example"])
-        outp = opts.get("--out") or "example_data.json"
-        with io.open(outp, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(EXAMPLE_DATA, ensure_ascii=False, indent=2))
-        print(f"已写出示例 data JSON -> {outp}")
-        print("字段口径权威定义见 references/data-schema.json；改内容后重跑本脚本即可出报告。")
-        sys.exit(0)
+    def _opt_value(flag):
+        if flag not in sys.argv:
+            return None
+        idx = sys.argv.index(flag) + 1
+        if idx >= len(sys.argv) or sys.argv[idx].startswith("--"):
+            print(f"错误：参数 {flag} 缺少取值", file=sys.stderr)
+            sys.exit(2)
+        return sys.argv[idx]
 
-    args, opts = split_argv(argv)
+    cs_path = _opt_value("--contact-sheet")
+    out_html = _opt_value("--out") or "teardown_v5.1.2.html"
+    if cs_path and not os.path.exists(cs_path):
+        print(f"警告：接触表文件不存在，跳过内嵌（请核对 --distill-frames 的 --out-dir 是否为 ./distill）：{cs_path}", file=sys.stderr)
+    skip_vals = {v for v in (cs_path, out_html) if v}
+    args = [a for a in sys.argv[1:] if not a.startswith("--") and a not in skip_vals]
     if not args:
         print(__doc__)
         sys.exit(2)
     in_json = args[0]
-    out_html = opts.get("--out") or "script_report.html"
-    theme = opts.get("--theme") or "light"
-    if theme not in ("light", "dark"):
-        print("错误：--theme 只接受 light 或 dark")
-        sys.exit(2)
-    if not os.path.exists(in_json):
-        print(f"错误：找不到输入文件 {in_json}")
-        sys.exit(2)
-    try:
-        data = load_json_file(in_json)
-    except Exception as exc:
-        print(f"错误：JSON 解析失败 -> {exc}")
-        sys.exit(2)
-
-    errors, warnings = validate_data(data)
-    for w in warnings:
-        print(f"⚠️  字段体检：{w}")
-    if errors:
-        print("❌ 数据结构不合格，已停止出稿：")
-        for e in errors:
-            print(f"   - {e}")
-        print("   先跑 `python export_html.py --write-example` 拿一份标准样例，再按 references/data-schema.json 填字段。")
-        sys.exit(4)
-
-    html_str = build_html(data, theme=theme)
-    with io.open(out_html, "w", encoding="utf-8") as fh:
-        fh.write(html_str)
-    print(f"已生成离线单页 HTML 剧本还原报告 -> {out_html}（主题 {theme}）")
-    if warnings:
-        print(f"提示：共 {len(warnings)} 条字段体检提醒，报告里对应模块可能为空。")
+    data = json.loads(io.open(in_json, encoding="utf-8").read())
+    html_str = build_html(data, contact_sheet_path=cs_path)
+    io.open(out_html, "w", encoding="utf-8").write(html_str)
+    print(f"已生成 V5.1.2 全维蒸馏高颜值离线 HTML 报告 -> {out_html}")

@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## V5.1.2（2026-12-30）· 双轨升级：扒剧本 + 视觉画风蒸馏 / 角色设计 / 分镜提示词反推
+
+- **轨道一 · 扒剧本**：人物锁定表 · 逐句 1:1 绑画面逐字稿 · 深度还原剧本 · 叙事骨架卡
+- **轨道二 · 扒视频视觉蒸馏**：Style DNA 画风卡（60/30/10 精确 Hex / 光影物理 / 镜头与 ASL）· 主要角色深度人物设计卡（专属色板 + 定妆生图提示词）· 一镜一镜分镜与视频提示词反推表
+- **机检**：`validate_teardown.py` TD1~TD10（`--mode dual|visual|script`）
+- **报告**：`export_html.py` 离线 5 频道 HTML（全部总览 / 视觉画风 / 角色设计 / 分镜反推 / 剧本骨架）
+- **脚本**：`batch_prep.py` 新增 `--distill-frames`（裁黑边 Hex 色板 + ASL + 接触表）· `srt_to_script.py` 支持 SRT/VTT/BCC/剪映 JSON · 新增 `validate_teardown.py`
+- **模板**：新增 `visual-distillation-template.md` / `character-design-template.md` / `shot-prompt-template.md` / `data-schema.md` / `sample_data.json`
+
+---
+
 ## V4.0.1 补丁 3（2026-11-16）· 报告界面精修 + 英文文档（不升版）
 
 **界面**：`export_html.py` 的 HTML 模板整体重做，功能一条不少（单页滚动、锚点、复制整集、CSV 导出、明暗切换、打印浅色）：
